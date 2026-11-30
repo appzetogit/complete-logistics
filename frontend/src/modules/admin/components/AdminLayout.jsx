@@ -988,6 +988,7 @@ const AdminLayout = () => {
             subItems: [
               { label: 'Ticket Title', path: '/admin/support/ticket-title', permission: 'support.view' },
               { label: 'Support Tickets', path: '/admin/support/tickets', permission: 'support.view' },
+              { label: 'Contact Messages', path: '/admin/contact/messages', permission: 'support.view' },
             ],
           },
           /* Careers Management hidden from the sidebar for now
