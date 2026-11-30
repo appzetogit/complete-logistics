@@ -253,6 +253,7 @@ export const AdminSupportTicketTitle = lazy(() => import('../modules/admin/pages
 export const AdminSupportTickets = lazy(() => import('../modules/admin/pages/support/SupportTickets'));
 export const AdminJobPositions = lazy(() => import('../modules/admin/pages/careers/JobPositions'));
 export const AdminCareerApplications = lazy(() => import('../modules/admin/pages/careers/CareerApplications'));
+export const AdminContactMessages = lazy(() => import('../modules/admin/pages/contact/ContactMessages'));
 export const AdminUserReport = lazy(() => import('../modules/admin/pages/reports/UserReport'));
 export const AdminDriverReport = lazy(() => import('../modules/admin/pages/reports/DriverReport'));
 export const AdminDriverDutyReport = lazy(() => import('../modules/admin/pages/reports/DriverDutyReport'));

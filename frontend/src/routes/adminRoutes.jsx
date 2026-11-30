@@ -15,6 +15,7 @@ import {
   AdminBusServiceDetails,
   AdminBusServiceManager,
   AdminCareerApplications,
+  AdminContactMessages,
   AdminCMSBuilder,
   AdminCountryManagement,
   AdminCreatePackagePrice,
@@ -377,6 +378,7 @@ const adminRoutes = (
       <Route path="support/tickets" element={<AdminSupportTickets />} />
       <Route path="careers/jobs" element={<AdminJobPositions />} />
       <Route path="careers/applications" element={<AdminCareerApplications />} />
+      <Route path="contact/messages" element={<AdminContactMessages />} />
       <Route path="*" element={<AdminSectionPlaceholder />} />
 
       <Route path="reports/user" element={<AdminUserReport />} />
