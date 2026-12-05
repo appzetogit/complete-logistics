@@ -42,6 +42,8 @@ import {
   updateBusDriverLiveLocation,
   updateBusDriverLiveTripStatus,
   getCurrentDriver,
+  getMyEmployeeCode,
+  attachMyEmployeeCode,
   getPoolingDriverBookings,
   getBusDriverSeatLayout,
   listBusDriverBookings,
@@ -189,6 +191,16 @@ driverRouter.get(
   "/referrals/history",
   authenticate(["driver"], { allowPending: true }),
   asyncHandler(getMyReferralHistory("driver")),
+);
+driverRouter.get(
+  "/me/employee-code",
+  authenticate(["driver"], { allowPending: true }),
+  asyncHandler(getMyEmployeeCode),
+);
+driverRouter.post(
+  "/me/employee-code",
+  authenticate(["driver"], { allowPending: true }),
+  asyncHandler(attachMyEmployeeCode),
 );
 driverRouter.get(
   "/me",

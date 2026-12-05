@@ -6,6 +6,8 @@ import { env } from "../../../../config/env.js";
 import { ApiError } from "../../../../utils/ApiError.js";
 import { normalizePoint, toPoint } from "../../../../utils/geo.js";
 import { Driver } from "../models/Driver.js";
+import { Employee } from "../../admin/models/Employee.js";
+import { findActiveEmployeeByCode, normalizeEmployeeCode } from "../../admin/services/employeeAttributionService.js";
 import { BusDriver } from "../models/BusDriver.js";
 import { DriverLoginSession } from "../models/DriverLoginSession.js";
 import { WalletTransaction } from "../models/WalletTransaction.js";
@@ -2988,6 +2990,50 @@ export const goOnline = async (req, res) => {
 
   notifyLateAvailableDriver(driver._id).catch((error) => {
     console.error("Failed to notify late-available driver on goOnline", error);
+  });
+};
+
+// --- Employee code attribution (attach after signup, one-time, NO reward) ---
+
+export const getMyEmployeeCode = async (req, res) => {
+  const driver = await Driver.findById(req.auth?.sub).select("acquiredByEmployeeId acquiredByEmployeeCode");
+  if (!driver) throw new ApiError(404, "Driver not found");
+
+  let employee = null;
+  if (driver.acquiredByEmployeeId) {
+    employee = await Employee.findById(driver.acquiredByEmployeeId).select("name employeeCode").lean();
+  }
+
+  res.json({
+    success: true,
+    data: {
+      attached: Boolean(driver.acquiredByEmployeeId),
+      employee: driver.acquiredByEmployeeId
+        ? { name: employee?.name || "", employeeCode: employee?.employeeCode || driver.acquiredByEmployeeCode || "" }
+        : null,
+    },
+  });
+};
+
+export const attachMyEmployeeCode = async (req, res) => {
+  const driver = await Driver.findById(req.auth?.sub);
+  if (!driver) throw new ApiError(404, "Driver not found");
+
+  if (driver.acquiredByEmployeeId) throw new ApiError(409, "Employee code already added");
+
+  const code = normalizeEmployeeCode(req.body?.employeeCode);
+  if (!code) throw new ApiError(400, "Employee code is required");
+
+  const employee = await findActiveEmployeeByCode(code);
+  if (!employee?._id) throw new ApiError(400, "Invalid employee code");
+
+  driver.acquiredByEmployeeId = employee._id;
+  driver.acquiredByEmployeeCode = employee.employeeCode;
+  await driver.save();
+
+  res.json({
+    success: true,
+    data: { attached: true, employee: { name: employee.name || "", employeeCode: employee.employeeCode || "" } },
   });
 };
 
