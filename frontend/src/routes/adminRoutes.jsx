@@ -100,6 +100,7 @@ import {
   AdminPreferences,
   AdminPromoCodes,
   AdminReferralDashboard,
+  AdminReferralTransactions,
   AdminReferralTranslation,
   AdminRentalBookingRequests,
   AdminRentalCommissionManager,
@@ -262,6 +263,7 @@ const adminRoutes = (
       <Route path="employees/edit/:id" element={<AdminEmployeeCreate />} />
       <Route path="employees/:id" element={<AdminEmployeeDetails />} />
       <Route path="referrals/dashboard" element={<AdminReferralDashboard />} />
+      <Route path="referrals/transactions" element={<AdminReferralTransactions />} />
       <Route path="referrals/user-settings" element={<AdminUserReferralSettings />} />
       <Route path="referrals/driver-settings" element={<AdminDriverReferralSettings />} />
       <Route path="referrals/translation" element={<AdminReferralTranslation />} />

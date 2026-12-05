@@ -607,7 +607,20 @@ export const updateReferralSettings = asyncHandler(async (req, res) =>
 );
 
 export const listReferredAccounts = asyncHandler(async (req, res) =>
-  ok(res, await adminService.listReferredAccounts({ status: String(req.query.status || 'active') })),
+  ok(res, await adminService.listReferredAccounts({
+    status: String(req.query.status || 'active'),
+    search: String(req.query.search || ''),
+  })),
+);
+export const listReferralTransactions = asyncHandler(async (req, res) =>
+  ok(res, await adminService.listReferralTransactions({
+    search: String(req.query.search || ''),
+    status: String(req.query.status || 'all'),
+    payeeType: String(req.query.payeeType || 'all'),
+    period: String(req.query.period || 'all'),
+    page: req.query.page,
+    limit: req.query.limit,
+  })),
 );
 export const getReferralDashboard = asyncHandler(async (_req, res) =>
   ok(res, await adminService.getReferralDashboard()),

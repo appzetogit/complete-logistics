@@ -111,7 +111,9 @@ export const adminService = {
   getOwnerWalletHistory: (id) => api.get(`/admin/wallet/owners/${id}/history`),
 
   getReferralDashboard: () => api.get('/admin/referral/dashboard'),
-  listReferredAccounts: (status = 'active') => api.get('/admin/referral/referred-accounts', { params: { status } }),
+  listReferredAccounts: (status = 'active', search = '') =>
+    api.get('/admin/referral/referred-accounts', { params: { status, ...(search ? { search } : {}) } }),
+  listReferralTransactions: (params = {}) => api.get('/admin/referral/transactions', { params }),
 
   /**
    * Subscription Management

@@ -956,6 +956,7 @@ const AdminLayout = () => {
             label: 'Referral Management',
             subItems: [
               { label: 'Referral Dashboard', path: '/admin/referrals/dashboard', permission: 'referrals.view' },
+              { label: 'Referral Transactions', path: '/admin/referrals/transactions', permission: 'referrals.view' },
               { label: 'User Referral Settings', path: '/admin/referrals/user-settings', permission: 'referrals.view' },
               { label: 'Driver Referral Settings', path: '/admin/referrals/driver-settings', permission: 'referrals.view' },
               { label: 'Referral Translation', path: '/admin/referrals/translation', permission: 'referrals.view' },

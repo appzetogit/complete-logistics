@@ -7,9 +7,11 @@ import {
   UserCheck,
   Zap,
   IndianRupee,
-  Loader2
+  Loader2,
+  Search
 } from 'lucide-react';
 import { adminService } from '../../services/adminService';
+import ExportButton from '../../components/ExportButton';
 import toast from 'react-hot-toast';
 import { useSettings } from '../../../../shared/context/SettingsContext';
 
@@ -154,6 +156,133 @@ const LineChartMock = ({ color, data }) => {
   );
 };
 
+const formatReferralDate = (value) =>
+  (value ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-');
+
+// Columns of the referral export (search results or everything).
+const REFERRAL_EXPORT_COLUMNS = [
+  { label: 'Referred Name', value: (row) => row.name || '' },
+  { label: 'Referred Phone', value: (row) => row.phone || '' },
+  { label: 'Referred Type', value: (row) => row.type || '' },
+  { label: 'Referred Code', value: (row) => row.referralCode || '' },
+  { label: 'Joined', value: (row) => (row.joinedAt ? new Date(row.joinedAt).toLocaleString('en-IN') : '') },
+  { label: 'Completed Rides', value: (row) => row.completedRides ?? 0 },
+  { label: 'Reward Given', value: (row) => (row.rewardGrantedAt ? new Date(row.rewardGrantedAt).toLocaleString('en-IN') : 'No') },
+  { label: 'Referred By', value: (row) => row.referrer?.name || '' },
+  { label: 'Referrer Phone', value: (row) => row.referrer?.phone || '' },
+  { label: 'Referrer Type', value: (row) => row.referrer?.type || '' },
+  { label: 'Referrer Code', value: (row) => row.referrer?.referralCode || '' },
+];
+
+// Search referrals by the name, phone or referral code of the referred person or of the referrer.
+const ReferralSearch = () => {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('all');
+  const [data, setData] = useState({ total: 0, results: [] });
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(searchTerm.trim()), 350);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    adminService.listReferredAccounts(status, query)
+      .then((res) => { if (!cancelled) setData(res?.data || { total: 0, results: [] }); })
+      .catch(() => { if (!cancelled) toast.error('Failed to load referrals'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [query, status]);
+
+  return (
+    <div className="bg-white rounded-xl border border-gray-100 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-gray-100">
+        <div>
+          <h3 className="text-sm font-bold text-gray-900">Search Referrals</h3>
+          <p className="text-xs text-gray-500">Find by name, phone or referral code (referred person or referrer).</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Name, phone or referral code"
+              className="w-64 rounded-lg border border-gray-200 bg-white py-1.5 pl-8 pr-3 text-sm outline-none focus:border-yellow-400"
+            />
+          </div>
+          {[{ key: 'all', label: 'All referred' }, { key: 'active', label: 'Active' }].map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              onClick={() => setStatus(option.key)}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold border ${
+                status === option.key ? 'bg-yellow-400 border-yellow-400 text-black' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+          <ExportButton
+            filename={query ? `referrals_${query}` : 'referrals_all'}
+            getRows={async () => {
+              const res = await adminService.listReferredAccounts(status, query);
+              return res?.data?.results || [];
+            }}
+            columns={REFERRAL_EXPORT_COLUMNS}
+          />
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-500">
+            <Loader2 className="animate-spin text-yellow-500" size={18} /> Loading...
+          </div>
+        ) : data.results.length === 0 ? (
+          <p className="py-10 text-center text-sm text-gray-500">{query ? `No referrals found for "${query}".` : 'No referrals yet.'}</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 text-left text-xs uppercase text-gray-500">
+              <tr>
+                <th className="px-4 py-2 font-semibold">Referred account</th>
+                <th className="px-4 py-2 font-semibold">Type</th>
+                <th className="px-4 py-2 font-semibold">Referred by</th>
+                <th className="px-4 py-2 font-semibold">Joined</th>
+                <th className="px-4 py-2 font-semibold text-right">Rides</th>
+                <th className="px-4 py-2 font-semibold">Reward</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.results.map((row) => (
+                <tr key={`${row.type}-${row.id}`} className="border-t border-gray-100">
+                  <td className="px-4 py-2.5">
+                    <div className="font-semibold text-gray-900">{row.name || 'Unnamed'}</div>
+                    <div className="text-xs text-gray-500">{[row.phone, row.referralCode].filter(Boolean).join(' · ')}</div>
+                  </td>
+                  <td className="px-4 py-2.5 capitalize text-gray-700">{row.type}</td>
+                  <td className="px-4 py-2.5">
+                    <div className="font-semibold text-gray-900">{row.referrer?.name || 'Unnamed'}</div>
+                    <div className="text-xs text-gray-500">
+                      {[row.referrer?.phone, row.referrer?.referralCode, row.referrer?.type].filter(Boolean).join(' · ')}
+                    </div>
+                  </td>
+                  <td className="px-4 py-2.5 text-gray-700">{formatReferralDate(row.joinedAt)}</td>
+                  <td className="px-4 py-2.5 text-right font-semibold text-gray-900">{row.completedRides}</td>
+                  <td className="px-4 py-2.5 text-gray-700">{row.rewardGrantedAt ? formatReferralDate(row.rewardGrantedAt) : '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <div className="px-4 py-2 border-t border-gray-100 text-xs text-gray-500">{data.total} accounts</div>
+    </div>
+  );
+};
+
 const ReferralDashboard = () => {
   const { settings } = useSettings();
   const appName = settings.general?.app_name || 'App';
@@ -247,6 +376,11 @@ const ReferralDashboard = () => {
           value={data?.referral_earning ? `₹ ${data.referral_earning}` : "₹ 0"} 
           icon={IndianRupee} 
         />
+      </div>
+
+      {/* SEARCH + EXPORT */}
+      <div className="mt-5">
+        <ReferralSearch />
       </div>
 
       {/* USER REFERRALS SECTION */}

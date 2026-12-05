@@ -148,6 +148,7 @@ import {
   updateReferralSettings,
   getReferralDashboard,
   listReferredAccounts,
+  listReferralTransactions,
   getSetPriceById,
   getSetPrices,
   getServiceLocations,
@@ -496,6 +497,7 @@ adminRouter.get('/admin/referrals/settings/:type', getReferralSettings);
 adminRouter.patch('/admin/referrals/settings/:type', updateReferralSettings);
 adminRouter.get('/admin/referral/dashboard', getReferralDashboard);
 adminRouter.get('/admin/referral/referred-accounts', listReferredAccounts);
+adminRouter.get('/admin/referral/transactions', listReferralTransactions);
 
 adminRouter.get('/admin/dashboard/data', getDashboardData);
 

@@ -5943,7 +5943,8 @@ export const getReferralDashboard = async () => {
   ]);
 
   // The reward ledger has no city of its own: a limited admin only counts payouts to accounts inside their area.
-  const rewardFilter = { status: 'CREDITED' };
+  // Older ledger rows were saved as 'credited' (lower case): match the status in any case.
+  const rewardFilter = { status: /^credited$/i };
   if (getActiveScope()) {
     const [userIds, driverIds] = await Promise.all([User.find({}).distinct('_id'), Driver.find({}).distinct('_id')]);
     rewardFilter.payeeId = { $in: [...userIds, ...driverIds] };
@@ -5973,48 +5974,160 @@ export const getReferralDashboard = async () => {
 
 // Accounts that joined through a referral, with who referred them. `status=active` matches the dashboard's
 // "Active Referrals" count (completed at least one ride, or the referral reward was granted).
-export const listReferredAccounts = async ({ status = 'active' } = {}) => {
-  const match = { referredBy: { $ne: null } };
+// Users and drivers whose name, phone or referral code matches the admin's search text.
+const findReferralSearchAccounts = async (search = '') => {
+  const text = String(search || '').trim();
+  if (!text) return null;
+  const regex = new RegExp(escapeRegex(text), 'i');
+  const filter = { $or: [{ name: regex }, { phone: regex }, { referralCode: regex }] };
+  const [users, drivers] = await Promise.all([
+    User.find(filter).select('_id').limit(500).lean(),
+    Driver.find(filter).select('_id').limit(500).lean(),
+  ]);
+  return [...users, ...drivers].map((row) => row._id);
+};
+
+// Name, phone, referral code and type (user / driver) for a set of account ids.
+const loadReferralAccounts = async (ids = []) => {
+  const unique = [...new Set(ids.filter(Boolean).map(String))];
+  if (!unique.length) return new Map();
+  const [users, drivers] = await Promise.all([
+    User.find({ _id: { $in: unique } }).select('name phone referralCode').lean(),
+    Driver.find({ _id: { $in: unique } }).select('name phone referralCode').lean(),
+  ]);
+  return new Map([
+    ...users.map((row) => [String(row._id), { ...row, type: 'user' }]),
+    ...drivers.map((row) => [String(row._id), { ...row, type: 'driver' }]),
+  ]);
+};
+
+const toReferralPerson = (accounts, id) => {
+  if (!id) return null;
+  const account = accounts.get(String(id));
+  return account
+    ? { id: String(account._id), type: account.type, name: account.name || '', phone: account.phone || '', referralCode: account.referralCode || '' }
+    : { id: String(id), type: '', name: 'Deleted account', phone: '', referralCode: '' };
+};
+
+export const listReferredAccounts = async ({ status = 'active', search = '' } = {}) => {
+  const conditions = [{ referredBy: { $ne: null } }];
   if (status === 'active') {
-    match.$or = [{ referredRideCompletionCount: { $gt: 0 } }, { referralRewardGrantedAt: { $ne: null } }];
+    conditions.push({ $or: [{ referredRideCompletionCount: { $gt: 0 } }, { referralRewardGrantedAt: { $ne: null } }] });
   }
-  const fields = 'name phone referredBy referredRideCompletionCount referralRewardGrantedAt createdAt';
+  // Search finds the person either as the one who was referred or as the one who referred.
+  const searchIds = await findReferralSearchAccounts(search);
+  if (searchIds) {
+    conditions.push({ $or: [{ _id: { $in: searchIds } }, { referredBy: { $in: searchIds } }] });
+  }
+  const match = { $and: conditions };
+  const fields = 'name phone referralCode referredBy referredRideCompletionCount referralRewardGrantedAt createdAt';
   const [users, drivers] = await Promise.all([
     User.find(match).select(fields).sort({ createdAt: -1 }).lean(),
     Driver.find(match).select(fields).sort({ createdAt: -1 }).lean(),
   ]);
 
   // A referrer can be a rider or a driver, so look the id up in both.
-  const referrerIds = [...new Set([...users, ...drivers].map((row) => String(row.referredBy)))];
-  const [referrerUsers, referrerDrivers] = await Promise.all([
-    User.find({ _id: { $in: referrerIds } }).select('name phone').lean(),
-    Driver.find({ _id: { $in: referrerIds } }).select('name phone').lean(),
-  ]);
-  const referrers = new Map([
-    ...referrerUsers.map((row) => [String(row._id), { ...row, type: 'user' }]),
-    ...referrerDrivers.map((row) => [String(row._id), { ...row, type: 'driver' }]),
-  ]);
+  const referrers = await loadReferralAccounts([...users, ...drivers].map((row) => row.referredBy));
 
-  const toRow = (row, type) => {
-    const referrer = referrers.get(String(row.referredBy));
-    return {
-      id: String(row._id),
-      type,
-      name: row.name || '',
-      phone: row.phone || '',
-      joinedAt: row.createdAt || null,
-      completedRides: Number(row.referredRideCompletionCount || 0),
-      rewardGrantedAt: row.referralRewardGrantedAt || null,
-      referrer: referrer
-        ? { id: String(referrer._id), type: referrer.type, name: referrer.name || '', phone: referrer.phone || '' }
-        : { id: String(row.referredBy), type: '', name: 'Deleted account', phone: '' },
-    };
-  };
+  const toRow = (row, type) => ({
+    id: String(row._id),
+    type,
+    name: row.name || '',
+    phone: row.phone || '',
+    referralCode: row.referralCode || '',
+    joinedAt: row.createdAt || null,
+    completedRides: Number(row.referredRideCompletionCount || 0),
+    rewardGrantedAt: row.referralRewardGrantedAt || null,
+    referrer: toReferralPerson(referrers, row.referredBy),
+  });
 
   const results = [...users.map((row) => toRow(row, 'user')), ...drivers.map((row) => toRow(row, 'driver'))]
     .sort((a, b) => new Date(b.joinedAt || 0) - new Date(a.joinedAt || 0));
 
-  return { status: status === 'active' ? 'active' : 'all', total: results.length, results };
+  return { status: status === 'active' ? 'active' : 'all', search: String(search || '').trim(), total: results.length, results };
+};
+
+// Referral payout ledger for the admin: who got how much, who referred whom, when, and the payout status.
+export const listReferralTransactions = async ({
+  search = '',
+  status = 'all',
+  payeeType = 'all',
+  period = 'all',
+  page = 1,
+  limit = 20,
+} = {}) => {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(200, Math.max(1, Number(limit) || 20));
+  const conditions = [];
+
+  const safeStatus = String(status || 'all').trim().toLowerCase();
+  if (['pending', 'processing', 'credited', 'failed'].includes(safeStatus)) {
+    conditions.push({ status: new RegExp(`^${safeStatus}$`, 'i') });
+  }
+  const safePayeeType = String(payeeType || 'all').trim().toLowerCase();
+  if (['user', 'driver'].includes(safePayeeType)) {
+    conditions.push({ payeeType: safePayeeType });
+  }
+  const start = ['today', 'week', 'month'].includes(String(period)) ? getSettlementPeriodStart(String(period)) : null;
+  if (start) {
+    conditions.push({ createdAt: { $gte: start } });
+  }
+  const searchIds = await findReferralSearchAccounts(search);
+  if (searchIds) {
+    conditions.push({ $or: [{ payeeId: { $in: searchIds } }, { referrerId: { $in: searchIds } }, { referredId: { $in: searchIds } }] });
+  }
+  // The ledger has no city of its own: a limited admin only sees payouts to accounts inside their area.
+  if (getActiveScope()) {
+    const [userIds, driverIds] = await Promise.all([User.find({}).distinct('_id'), Driver.find({}).distinct('_id')]);
+    conditions.push({ payeeId: { $in: [...userIds, ...driverIds] } });
+  }
+  const filter = conditions.length ? { $and: conditions } : {};
+
+  const [rows, total, totals] = await Promise.all([
+    ReferralReward.find(filter).sort({ createdAt: -1 }).skip((safePage - 1) * safeLimit).limit(safeLimit).lean(),
+    ReferralReward.countDocuments(filter),
+    ReferralReward.aggregate([
+      { $match: filter },
+      { $group: { _id: { $toLower: '$status' }, amount: { $sum: '$amount' }, count: { $sum: 1 } } },
+    ]),
+  ]);
+
+  const accounts = await loadReferralAccounts(rows.flatMap((row) => [row.payeeId, row.referrerId, row.referredId]));
+  const money = (value) => Math.round(Number(value || 0) * 100) / 100;
+  const byStatus = Object.fromEntries(totals.map((row) => [row._id, row]));
+
+  return {
+    summary: {
+      totalAmount: money(totals.reduce((sum, row) => sum + Number(row.amount || 0), 0)),
+      totalCount: totals.reduce((sum, row) => sum + Number(row.count || 0), 0),
+      creditedAmount: money(byStatus.credited?.amount),
+      creditedCount: Number(byStatus.credited?.count || 0),
+      pendingAmount: money(Number(byStatus.pending?.amount || 0) + Number(byStatus.processing?.amount || 0)),
+      pendingCount: Number(byStatus.pending?.count || 0) + Number(byStatus.processing?.count || 0),
+      failedAmount: money(byStatus.failed?.amount),
+      failedCount: Number(byStatus.failed?.count || 0),
+    },
+    results: rows.map((row) => ({
+      id: String(row._id),
+      createdAt: row.createdAt || null,
+      creditedAt: row.creditedAt || null,
+      amount: money(row.amount),
+      status: String(row.status || '').toLowerCase(),
+      title: row.title || '',
+      payeeType: row.payeeType || '',
+      payee: toReferralPerson(accounts, row.payeeId),
+      referrer: toReferralPerson(accounts, row.referrerId),
+      referred: toReferralPerson(accounts, row.referredId),
+      lastError: row.lastError || '',
+      legacy: Boolean(row.legacy),
+    })),
+    paginator: {
+      current_page: safePage,
+      per_page: safeLimit,
+      total,
+      last_page: Math.max(1, Math.ceil(total / safeLimit)),
+    },
+  };
 };
 
 export const listSubscriptionPlans = async () =>
