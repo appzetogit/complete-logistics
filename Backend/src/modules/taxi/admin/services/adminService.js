@@ -1761,9 +1761,11 @@ const serializeEmployee = (employee, stats = {}) => {
   const autoDrivers = Number(stats.totalDrivers || 0);
   const manualUsers = hasManualCount(employee.manualUsersCount) ? Number(employee.manualUsersCount) : null;
   const manualDrivers = hasManualCount(employee.manualDriversCount) ? Number(employee.manualDriversCount) : null;
-  // The admin's number wins when it is filled in; otherwise the automatic count is shown.
-  const totalUsers = manualUsers ?? autoUsers;
-  const totalDrivers = manualDrivers ?? autoDrivers;
+  // The manual number is an opening baseline (e.g. people onboarded before the
+  // in-app code existed); the automatic count is live attributions. Show the
+  // sum so the card reflects both.
+  const totalUsers = autoUsers + (manualUsers ?? 0);
+  const totalDrivers = autoDrivers + (manualDrivers ?? 0);
 
   return {
     _id: employee._id,
