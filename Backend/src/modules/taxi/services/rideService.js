@@ -897,6 +897,25 @@ const buildDriverVehicleAcceptFilter = async (ride) => {
   return { vehicleTypeId: { $in: vehicleTypeIds } };
 };
 
+// Inverse of buildDriverVehicleAcceptFilter: does THIS driver's vehicle qualify for the ride?
+// Used by the open-pool listing so a driver only sees rides their vehicle can take. A ride with
+// no vehicle constraint is open to everyone (same as the filter returning {}).
+export const isDriverEligibleForRideVehicle = (driver, ride) => {
+  const vehicleTypeIds = normalizeVehicleTypeIds(ride?.dispatchVehicleTypeIds || [], ride?.vehicleTypeId).map(String);
+  if (vehicleTypeIds.length) {
+    return Boolean(driver?.vehicleTypeId) && vehicleTypeIds.includes(String(driver.vehicleTypeId));
+  }
+
+  const rideKeys = new Set(
+    [ride?.vehicleIconType, ride?.vehicleType].map(normalizeVehicleKey).filter(Boolean),
+  );
+  if (!rideKeys.size) {
+    return true;
+  }
+  const driverKeys = [driver?.vehicleType, driver?.vehicleIconType].map(normalizeVehicleKey).filter(Boolean);
+  return driverKeys.some((key) => rideKeys.has(key));
+};
+
 const syncDeliveryWithRide = async (ride) => {
   if (!ride || (ride.serviceType || 'ride') !== 'parcel') {
     return null;
@@ -2052,6 +2071,7 @@ export const acceptRideAssignment = async ({ rideId, driverId, selfieUrl = '' })
       ride.status = RIDE_STATUS.ACCEPTED;
       ride.liveStatus = RIDE_LIVE_STATUS.ACCEPTED;
       ride.acceptedAt = new Date();
+      ride.isOpenPool = false;
       if (selfieUrl) {
         ride.acceptSelfie = {
           imageUrl: selfieUrl,

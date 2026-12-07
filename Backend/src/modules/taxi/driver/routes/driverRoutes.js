@@ -120,7 +120,7 @@ import {
   uploadPoolingOnboardingImageRequest,
 } from "../controllers/driverController.js";
 import { triggerDriverSosAlert } from '../../safety/controllers/safetyController.js';
-import { getOpenRideOffersForDriver } from '../../services/dispatchService.js';
+import { getOpenRideOffersForDriver, getOpenPoolRidesForDriver } from '../../services/dispatchService.js';
 import { getDriverPerformance } from '../services/driverPerformanceService.js';
 import { getMyReferral, getMyReferralHistory } from '../../referral/controllers/referralController.js';
 import { getServiceRadius, updateServiceRadius } from '../controllers/driverRadiusController.js';
@@ -168,6 +168,16 @@ driverRouter.get(
   authenticate(["driver"]),
   asyncHandler(async (req, res) => {
     const results = await getOpenRideOffersForDriver(req.auth.sub);
+    res.json({ success: true, data: { results, total: results.length } });
+  }),
+);
+// Open ride pool: unassigned live rides any eligible driver may accept (admin open_pool_enabled).
+// Ignores notifiedDriverIds — any eligible driver sees the list; accept reuses the normal flow.
+driverRouter.get(
+  "/open-rides",
+  authenticate(["driver"]),
+  asyncHandler(async (req, res) => {
+    const results = await getOpenPoolRidesForDriver(req.auth.sub);
     res.json({ success: true, data: { results, total: results.length } });
   }),
 );

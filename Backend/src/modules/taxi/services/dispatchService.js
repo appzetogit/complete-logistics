@@ -17,6 +17,7 @@ import { Vehicle } from '../admin/models/Vehicle.js';
 import {
   buildRideCancellation,
   getRideRoom,
+  isDriverEligibleForRideVehicle,
   resolveSetPriceForRide,
   RIDE_AUDIENCE,
   serializeRidePaymentState,
@@ -1109,6 +1110,59 @@ export const getOpenRideOffersForDriver = async (driverId) => {
     dispatchConfig,
     attemptIndex: getDispatchState(ride._id).radiusIndex,
     requestExpiresAt,
+  }));
+};
+
+/**
+ * Open ride pool list for a driver: every unassigned live ride parked in the pool that this
+ * driver's vehicle can take and whose window has not expired. Unlike ride-offers this ignores
+ * notifiedDriverIds — any eligible driver sees it (client requirement: "koi bhi driver"). The
+ * accept call reuses acceptRideAssignment, whose SEARCHING + driverId:null guard stays authoritative.
+ */
+export const getOpenPoolRidesForDriver = async (driverId) => {
+  const safeDriverId = String(driverId || '');
+  if (!safeDriverId) {
+    return [];
+  }
+
+  const driver = await Driver.findById(safeDriverId)
+    .select('vehicleTypeId vehicleType vehicleIconType isOnline isOnRide wallet');
+  if (!driver || !driver.isOnline || driver.isOnRide || driver.wallet?.isBlocked) {
+    return [];
+  }
+
+  const rides = await Ride.find({
+    isOpenPool: true,
+    status: RIDE_STATUS.SEARCHING,
+    openPoolExpiresAt: { $gt: new Date() },
+    'goodsAdvance.status': { $ne: 'pending' },
+    $or: [{ driverId: null }, { driverId: { $exists: false } }],
+  })
+    .sort({ openPoolExpiresAt: 1 })
+    .limit(50)
+    .populate('userId', 'name phone countryCode rating ratingCount');
+
+  const eligible = rides.filter((ride) => isDriverEligibleForRideVehicle(driver, ride));
+  if (!eligible.length) {
+    return [];
+  }
+
+  const dispatchConfig = await resolveTransportDispatchConfig();
+  const vehicleIds = [...new Set(eligible.map((ride) => String(ride.vehicleTypeId || '')).filter(Boolean))];
+  const vehicles = vehicleIds.length
+    ? await Vehicle.find({ _id: { $in: vehicleIds } }).select('name capacity_label load_capacity_ton').lean()
+    : [];
+  const vehicleById = new Map(vehicles.map((vehicle) => [String(vehicle._id), vehicle]));
+
+  return eligible.map((ride) => buildRideRequestPayload({
+    ride,
+    bookedVehicle: vehicleById.get(String(ride.vehicleTypeId || '')) || null,
+    effectiveRadius: 0,
+    dispatchVehicleTypeIds: getDispatchVehicleTypeIds(ride),
+    dispatchConfig,
+    attemptIndex: 0,
+    // The pool window end — lets the driver app show "expires in mm:ss".
+    requestExpiresAt: ride.openPoolExpiresAt ? new Date(ride.openPoolExpiresAt).toISOString() : null,
   }));
 };
 
