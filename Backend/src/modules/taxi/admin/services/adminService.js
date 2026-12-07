@@ -7242,6 +7242,21 @@ export const getAdminRideDetail = async (rideId) => {
   };
 };
 
+// Admin cancels a ride/delivery (keeps the record, unlike deleteOngoingRide).
+// Reuses the tested cancelRideByAdmin flow: status -> cancelled, admin
+// attribution, wallet-hold release, goods-advance refund, driver freed, and
+// socket notifications to rider + drivers. Returns the refreshed detail.
+export const cancelAdminRide = async (rideId, { reason = '' } = {}) => {
+  if (!mongoose.Types.ObjectId.isValid(String(rideId))) {
+    throw new ApiError(400, 'Invalid ride id');
+  }
+  const ride = await cancelRideByAdmin(rideId, { reason });
+  if (!ride) {
+    throw new ApiError(404, 'Ride not found');
+  }
+  return getAdminRideDetail(rideId);
+};
+
 export const deleteOngoingRide = async (rideId) => {
   if (!mongoose.Types.ObjectId.isValid(String(rideId))) {
     throw new ApiError(400, 'Invalid ride id');

@@ -716,6 +716,9 @@ export const deleteOngoingRide = asyncHandler(async (req, res) =>
 export const getAdminRideById = asyncHandler(async (req, res) =>
   ok(res, await adminService.getAdminRideDetail(req.params.id)),
 );
+export const cancelAdminRide = asyncHandler(async (req, res) =>
+  ok(res, await adminService.cancelAdminRide(req.params.id, { reason: req.body?.reason || '' })),
+);
 export const getVehicleTypes = asyncHandler(async (req, res) =>
   ok(res, await adminService.listVehicleTypes(req.query)),
 );
