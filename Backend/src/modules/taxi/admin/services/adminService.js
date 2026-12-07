@@ -7188,6 +7188,10 @@ export const getAdminRideDetail = async (rideId) => {
     status: ride.status || '',
     liveStatus: ride.liveStatus || '',
     createdAt: ride.createdAt || null,
+    // Open ride pool (read-only): when the ride is parked in the pool, how long it stays open.
+    openPool: ride.isOpenPool
+      ? { active: true, enteredAt: ride.openPoolEnteredAt || null, expiresAt: ride.openPoolExpiresAt || null }
+      : null,
     otp: ride.otp || '',
     rider: ride.userId
       ? { id: String(ride.userId._id), name: ride.userId.name || '', phone: ride.userId.phone || '', email: ride.userId.email || '' }

@@ -239,6 +239,19 @@ const RideDetails = () => {
 
         {/* Right: rider / driver / dispatch */}
         <div className="flex flex-col gap-2.5">
+          {/* Open pool (read-only) — shown only while the ride is parked in the pool */}
+          {ride.openPool?.active && (
+            <Card title="Open Pool" icon={<Clock3 size={12} />}>
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                <p className="text-xs font-bold text-amber-800">Available to any eligible driver</p>
+                <p className="mt-0.5 text-[11px] font-semibold text-slate-600">Expires {formatDateTime(ride.openPool.expiresAt)}</p>
+                {ride.openPool.enteredAt && (
+                  <p className="text-[10px] font-semibold text-slate-500">Since {formatDateTime(ride.openPool.enteredAt)}</p>
+                )}
+              </div>
+            </Card>
+          )}
+
           {/* Rider + OTP */}
           <Card title="Rider" icon={<User2 size={12} />}>
             <div className="mb-2 flex items-center gap-2.5 rounded-lg bg-slate-50 px-2.5 py-2">
