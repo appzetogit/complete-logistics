@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Filter, MoreVertical, Search, Loader2, ChevronRight, CheckCircle, MapPin, XCircle, Eye, UserPlus, FileText, User, Truck, CreditCard, X } from 'lucide-react';
 import { adminService } from '../../services/adminService';
 import toast from 'react-hot-toast';
@@ -182,6 +183,7 @@ const ActionMenu = ({ row, onViewDetails, onDelete }) => {
 };
 
 const Ongoing = () => {
+  const navigate = useNavigate();
   const tableRef = useRef(null);
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [activeTab, setActiveTab] = useState('All');
@@ -486,7 +488,7 @@ const Ongoing = () => {
                       <td className="px-4 py-2 text-right">
                         <ActionMenu 
                           row={row} 
-                          onViewDetails={() => setSelectedRequest(row)} 
+                          onViewDetails={() => navigate(`/admin/rides/${row.id}`)}
                           onDelete={handleDelete}
                         />
                       </td>
