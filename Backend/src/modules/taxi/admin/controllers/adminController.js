@@ -713,6 +713,9 @@ export const getIntercityTrips = asyncHandler(async (req, res) =>
 export const deleteOngoingRide = asyncHandler(async (req, res) =>
   ok(res, await adminService.deleteOngoingRide(req.params.id)),
 );
+export const getAdminRideById = asyncHandler(async (req, res) =>
+  ok(res, await adminService.getAdminRideDetail(req.params.id)),
+);
 export const getVehicleTypes = asyncHandler(async (req, res) =>
   ok(res, await adminService.listVehicleTypes(req.query)),
 );

@@ -59,6 +59,7 @@ import {
   deleteRentalPackageType,
   deleteLanguage,
   deleteOngoingRide,
+  getAdminRideById,
   deleteOwner,
   deleteOwnerBooking,
   deleteOwnerNeededDocument,
@@ -517,6 +518,7 @@ adminRouter.patch('/admin/ride-payment-refunds/:rideId/:paymentId/resolve', reso
 adminRouter.delete('/admin/ongoing-rides/:id', deleteOngoingRide);
 adminRouter.get('/admin/deliveries', getDeliveries);
 adminRouter.get('/admin/trips', getIntercityTrips);
+adminRouter.get('/admin/rides/:id', getAdminRideById);
 
 adminRouter.get('/admin/wallet/withdrawals', getWithdrawals);
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ChevronDown, Filter, LoaderCircle, MoreVertical, Search, CheckCircle, Clock, XCircle, MapPin, Truck, ChevronRight, X, FileText, UserPlus, Eye, Download, User, CreditCard } from 'lucide-react';
 import { adminService } from '../../services/adminService';
 import toast from 'react-hot-toast';
@@ -289,6 +290,7 @@ const StatCard = ({ title, value, icon: Icon, colorClass }) => (
 );
 
 const Deliveries = () => {
+  const navigate = useNavigate();
   const tableRef = useRef(null);
   const [selectedDelivery, setSelectedDelivery] = useState(null);
   const [activeTab, setActiveTab] = useState('All');
@@ -614,7 +616,7 @@ const Deliveries = () => {
                   </tr>
                 ) : (
                   rows.map((row) => (
-                    <tr key={row.id || row.requestId || Math.random()} className="hover:bg-yellow-50/30 transition-colors group cursor-pointer" onClick={() => setSelectedDelivery(row)}>
+                    <tr key={row.id || row.requestId || Math.random()} className="hover:bg-yellow-50/30 transition-colors group cursor-pointer" onClick={() => navigate(`/admin/rides/${row.id}`)}>
                       <td className="px-4 py-2 text-[13px] font-bold text-gray-900 font-mono">{row.requestId || '-'}</td>
                       <td className="px-4 py-2 text-[12px] font-medium text-gray-600">{formatDate(row.date)}</td>
                       <td className="px-4 py-2 text-[13px] font-bold text-gray-800">{row.userName || '-'}</td>
@@ -633,7 +635,7 @@ const Deliveries = () => {
                       <td className="px-4 py-2 text-right">
                         <ActionMenu 
                           row={row} 
-                          onViewDetails={() => setSelectedDelivery(row)} 
+                          onViewDetails={() => navigate(`/admin/rides/${row.id}`)}
                           onPrintInvoice={() => handlePrintInvoice(row)}
                         />
                       </td>
