@@ -7136,6 +7136,112 @@ export const listIntercityTrips = async (query = {}) => {
   });
 };
 
+// Read-only full detail of one ride/delivery for the admin Trip/Delivery Details
+// page: rider, pickup/drop (with coords for the map), OTP, accepted driver, the
+// drivers who rejected (resolved to names) and a timeline. No writes.
+const pointLatLng = (point) => {
+  const [lng, lat] = point?.coordinates || [];
+  return Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
+    ? { lat: Number(lat), lng: Number(lng) }
+    : null;
+};
+
+export const getAdminRideDetail = async (rideId) => {
+  if (!mongoose.Types.ObjectId.isValid(String(rideId))) {
+    throw new ApiError(400, 'Invalid ride id');
+  }
+
+  const ride = await Ride.findById(rideId)
+    .populate('userId', 'name phone email')
+    .populate('driverId', 'name phone vehicleType vehicleNumber')
+    .lean();
+
+  if (!ride) {
+    throw new ApiError(404, 'Ride not found');
+  }
+
+  // Resolve rejected driver ids -> names/phones (current dispatch cycle).
+  const rejectedIds = (ride?.dispatchTracking?.rejectedDriverIds || [])
+    .map((id) => String(id || '').trim())
+    .filter(Boolean);
+  let rejectedBy = [];
+  if (rejectedIds.length) {
+    const drivers = await Driver.find({ _id: { $in: rejectedIds } })
+      .select('name phone')
+      .lean();
+    const byId = new Map(drivers.map((d) => [String(d._id), d]));
+    rejectedBy = rejectedIds.map((id) => ({
+      id,
+      name: byId.get(id)?.name || 'Unknown driver',
+      phone: byId.get(id)?.phone || '',
+    }));
+  }
+
+  const parcel = ride.parcel || {};
+  const serviceType = ride.serviceType || 'ride';
+  const distanceMeters = Number(ride.actualDistanceMeters || ride.estimatedDistanceMeters || 0);
+
+  return {
+    id: String(ride._id),
+    serviceType,
+    requestId: `${serviceType === 'parcel' ? 'DEL' : 'REQ'}_${String(ride._id).slice(-12).toUpperCase()}`,
+    status: ride.status || '',
+    liveStatus: ride.liveStatus || '',
+    createdAt: ride.createdAt || null,
+    otp: ride.otp || '',
+    rider: ride.userId
+      ? { id: String(ride.userId._id), name: ride.userId.name || '', phone: ride.userId.phone || '', email: ride.userId.email || '' }
+      : null,
+    driver: ride.driverId
+      ? {
+          id: String(ride.driverId._id),
+          name: ride.driverId.name || '',
+          phone: ride.driverId.phone || '',
+          vehicleType: ride.driverId.vehicleType || '',
+          vehicleNumber: ride.driverId.vehicleNumber || '',
+        }
+      : null,
+    pickup: { address: ride.pickupAddress || '', coords: pointLatLng(ride.pickupLocation) },
+    drop: { address: ride.dropAddress || '', coords: pointLatLng(ride.dropLocation) },
+    fare: {
+      total: Number(ride.fare || 0),
+      base: Number(ride.baseFare || 0),
+      waitingCharge: Number(ride.waitingCharge || 0),
+      distanceKm: Math.round((distanceMeters / 1000) * 100) / 100,
+      paymentMethod: String(ride.paymentMethod || 'cash'),
+    },
+    dispatch: {
+      acceptedBy: ride.driverId
+        ? { id: String(ride.driverId._id), name: ride.driverId.name || '', at: ride.acceptedAt || ride.acceptSelfie?.capturedAt || null }
+        : null,
+      rejectedBy,
+      rejectedCount: rejectedBy.length,
+      notifiedCount: (ride?.dispatchTracking?.notifiedDriverIds || []).length,
+    },
+    parcel: serviceType === 'parcel'
+      ? {
+          category: parcel.category || '',
+          senderName: parcel.senderName || '',
+          receiverName: parcel.receiverName || '',
+          pickupProof: parcel.pickupProof?.imageUrl || '',
+          dropProof: parcel.dropProof?.imageUrl || '',
+          pickupSelfie: parcel.pickupSelfie?.imageUrl || '',
+          dropSelfie: parcel.dropSelfie?.imageUrl || '',
+        }
+      : null,
+    cancellation: ride.cancellation?.by
+      ? { by: ride.cancellation.by, at: ride.cancellation.at || null, reason: ride.cancellation.reason || '', fee: Number(ride.cancellation.fee || 0), feeStatus: ride.cancellation.feeStatus || 'none' }
+      : null,
+    timeline: [
+      { label: 'Requested', at: ride.createdAt || null },
+      { label: 'Accepted', at: ride.acceptedAt || ride.acceptSelfie?.capturedAt || null },
+      { label: 'Started', at: ride.startedAt || null },
+      { label: 'Completed', at: ride.completedAt || null },
+      { label: 'Cancelled', at: ride.cancellation?.at || null },
+    ].filter((t) => t.at),
+  };
+};
+
 export const deleteOngoingRide = async (rideId) => {
   if (!mongoose.Types.ObjectId.isValid(String(rideId))) {
     throw new ApiError(400, 'Invalid ride id');
