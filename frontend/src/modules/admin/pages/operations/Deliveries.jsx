@@ -168,7 +168,7 @@ const DeliveryDetailsDrawer = ({ delivery, onClose }) => {
   );
 };
 
-const ActionMenu = ({ row, onViewDetails, onPrintInvoice }) => {
+const ActionMenu = ({ row, onViewDetails, onPrintInvoice, onTrack, onCancel }) => {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -211,23 +211,16 @@ const ActionMenu = ({ row, onViewDetails, onPrintInvoice }) => {
           >
             <Eye size={14} /> View Details
           </button>
-          <button 
-            disabled={isCompleted || isCancelled || isOngoing || hasDriver}
-            onClick={() => handleNotImplemented('Assign Driver')}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-700"
-          >
-            <UserPlus size={14} /> Assign Driver
-          </button>
-          <button 
+          {/* Assign Driver hidden for now (feature pending) */}
+          <button
             onClick={() => handleNotImplemented('Change Status')}
             className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
           >
             <CheckCircle size={14} /> Change Status
           </button>
-          <button 
-            disabled={!isOngoing}
-            onClick={() => handleNotImplemented('Track Delivery')}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-700"
+          <button
+            onClick={() => { setIsOpen(false); onTrack(); }}
+            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
           >
             <MapPin size={14} /> Track Delivery
           </button>
@@ -264,9 +257,9 @@ const ActionMenu = ({ row, onViewDetails, onPrintInvoice }) => {
             <Download size={14} /> Download Invoice
           </button>
           <div className="h-px bg-gray-100 my-1"></div>
-          <button 
+          <button
             disabled={isCompleted || isCancelled}
-            onClick={() => handleNotImplemented('Cancel Delivery')}
+            onClick={() => { setIsOpen(false); onCancel(row); }}
             className="w-full text-left px-4 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white"
           >
             <XCircle size={14} /> Cancel Delivery
@@ -381,6 +374,18 @@ const Deliveries = () => {
     loadDeliveries();
     return () => { active = false; };
   }, [activeTab, pageSize, search, activeFilters]);
+
+  const handleCancel = async (row) => {
+    const confirmed = window.confirm(`Cancel delivery ${row.requestId || ''}? The customer and driver will be notified and any goods advance refunded. This cannot be undone.`);
+    if (!confirmed) return;
+    try {
+      await adminService.cancelRide(row.id);
+      toast.success('Delivery cancelled');
+      setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, tripStatus: 'CANCELLED' } : r)));
+    } catch (err) {
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to cancel delivery');
+    }
+  };
 
   const applyFilters = () => {
     setActiveFilters(draftFilters);
@@ -636,6 +641,8 @@ const Deliveries = () => {
                         <ActionMenu 
                           row={row} 
                           onViewDetails={() => navigate(`/admin/rides/${row.id}`)}
+                          onTrack={() => navigate(`/admin/rides/${row.id}`)}
+                          onCancel={handleCancel}
                           onPrintInvoice={() => handlePrintInvoice(row)}
                         />
                       </td>

@@ -60,6 +60,7 @@ import {
   deleteLanguage,
   deleteOngoingRide,
   getAdminRideById,
+  cancelAdminRide,
   deleteOwner,
   deleteOwnerBooking,
   deleteOwnerNeededDocument,
@@ -519,6 +520,7 @@ adminRouter.delete('/admin/ongoing-rides/:id', deleteOngoingRide);
 adminRouter.get('/admin/deliveries', getDeliveries);
 adminRouter.get('/admin/trips', getIntercityTrips);
 adminRouter.get('/admin/rides/:id', getAdminRideById);
+adminRouter.post('/admin/rides/:id/cancel', cancelAdminRide);
 
 adminRouter.get('/admin/wallet/withdrawals', getWithdrawals);
 

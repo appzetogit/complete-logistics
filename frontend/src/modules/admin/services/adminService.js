@@ -236,6 +236,7 @@ export const adminService = {
     api.get(`/admin/trips?page=${page}&limit=${limit}&tab=${encodeURIComponent(tab)}&search=${encodeURIComponent(search)}`),
   deleteOngoingRide: (id) => api.delete(`/admin/ongoing-rides/${id}`),
   getRideDetail: (id) => api.get(`/admin/rides/${id}`),
+  cancelRide: (id, reason = '') => api.post(`/admin/rides/${id}/cancel`, { reason }),
 
   /**
    * Wallet & Financials
