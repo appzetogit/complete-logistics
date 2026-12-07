@@ -74,6 +74,7 @@ import {
   AdminNegativeBalanceDrivers,
   AdminNotificationChannels,
   AdminOngoing,
+  AdminRideDetails,
   AdminOnboardingScreens,
   AdminOwnerBookings,
   AdminOwnerCreate,
@@ -206,6 +207,7 @@ const adminRoutes = (
       <Route path="trips" element={<AdminTrips />} />
       <Route path="deliveries" element={<AdminDeliveries />} />
       <Route path="ongoing" element={<AdminOngoing />} />
+      <Route path="rides/:id" element={<AdminRideDetails />} />
       <Route path="bus-service" element={<AdminBusServiceManager />} />
       <Route path="bus-service/pending-drivers" element={<AdminPendingBusDrivers />} />
       <Route path="bus-service/create" element={<AdminBusServiceManager mode="create" />} />
