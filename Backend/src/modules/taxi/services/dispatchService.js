@@ -1132,7 +1132,59 @@ export const markDriverRejectedFromDispatch = async (rideId, driverId) => {
   await persistDispatchTrackingProgress({ rideId, rejectedDriverIds: [String(driverId)] });
 };
 
+// Open ride pool (admin toggle: transport_ride.open_pool_enabled). Instead of cancelling an
+// unmatched ride, park it: keep it SEARCHING + unassigned so any eligible driver can accept it
+// from their "Available Rides" list until openPoolExpiresAt. Immediate non-bidding rides only.
+// Returns true if the ride was moved (caller then skips the cancel path).
+const moveRideToOpenPool = async (rideId, settings) => {
+  const durationMin = Number(settings?.open_pool_duration_minutes) > 0
+    ? Number(settings.open_pool_duration_minutes)
+    : 30;
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + durationMin * 60_000);
+
+  const ride = await Ride.findOneAndUpdate(
+    {
+      _id: rideId,
+      status: RIDE_STATUS.SEARCHING,
+      driverId: null,
+      scheduledAt: null,
+      bookingMode: { $ne: 'bidding' },
+    },
+    {
+      isOpenPool: true,
+      openPoolEnteredAt: now,
+      openPoolExpiresAt: expiresAt,
+    },
+    { returnDocument: 'after' },
+  );
+
+  if (!ride) {
+    return false;
+  }
+
+  const dispatchState = getDispatchState(rideId);
+  // Stop offering to the drivers already notified; the ride stays discoverable in the pool.
+  closeOfferForDrivers(ride._id, offeredDriverIdsFor(ride, dispatchState), { reason: 'open-pool' });
+
+  // Keep the rider in "searching" — do NOT send rideCancelled (that happens only at expiry).
+  emitToRoom(getUserRoom(ride.userId), 'rideSearchUpdate', {
+    rideId: String(ride._id),
+    status: ride.status,
+    openPool: true,
+    openPoolExpiresAt: expiresAt.toISOString(),
+  });
+
+  return true;
+};
+
 const closeRideAsUnmatched = async (rideId) => {
+  // When the admin has the open pool on, an unmatched immediate ride is parked (not cancelled).
+  const settings = await getTransportRideSettings().catch(() => ({}));
+  if (String(settings?.open_pool_enabled) === '1' && await moveRideToOpenPool(rideId, settings)) {
+    return;
+  }
+
   const dispatchState = getDispatchState(rideId);
   const ride = await Ride.findOneAndUpdate(
     { _id: rideId, status: RIDE_STATUS.SEARCHING },
@@ -1988,6 +2040,57 @@ export const expireStaleAdvanceRides = async () => {
 };
 
 /**
+ * Open pool expiry: a ride parked in the open pool that no driver accepted before
+ * openPoolExpiresAt is now cancelled for real (refund + rider notify), the same way
+ * closeRideAsUnmatched would have, so the "Available Rides" list self-cleans.
+ */
+export const expireOpenPoolRides = async () => {
+  const stale = await Ride.find({
+    isOpenPool: true,
+    status: RIDE_STATUS.SEARCHING,
+    openPoolExpiresAt: { $lte: new Date() },
+  }).select('_id').limit(500);
+
+  for (const item of stale) {
+    const ride = await Ride.findOneAndUpdate(
+      { _id: item._id, isOpenPool: true, status: RIDE_STATUS.SEARCHING, driverId: null },
+      {
+        status: RIDE_STATUS.CANCELLED,
+        liveStatus: RIDE_LIVE_STATUS.CANCELLED,
+        biddingStatus: 'expired',
+        isOpenPool: false,
+        cancellation: buildRideCancellation({ by: 'system', code: 'open_pool_expired', reason: 'No driver accepted within the open pool window' }),
+      },
+      { returnDocument: 'after' },
+    );
+
+    if (!ride) {
+      continue;
+    }
+    await releaseRideWalletHold({ rideId: ride._id, reason: 'open pool expired' }).catch(() => null);
+
+    if (ride.deliveryId) {
+      await Delivery.findByIdAndUpdate(ride.deliveryId, { status: ride.status, liveStatus: ride.liveStatus });
+    }
+
+    await User.updateOne({ _id: ride.userId, currentRideId: ride._id }, { currentRideId: null });
+    await refundGoodsAdvanceForRide(ride._id, 'open_pool_expired');
+
+    emitToRoom(getUserRoom(ride.userId), 'rideCancelled', {
+      rideId: String(ride._id),
+      room: getRideRoom(ride._id),
+      reason: 'No drivers accepted the ride request',
+    });
+
+    emitToRoom(getRideRoom(ride._id), SOCKET_EVENTS.RIDE_STATUS_UPDATED, {
+      rideId: String(ride._id),
+      status: ride.status,
+      liveStatus: ride.liveStatus,
+    });
+  }
+};
+
+/**
  * A driver left flagged `isOnRide` with no live ride is excluded from matching until
  * they go online again. The sweep clears the flag for drivers who have no accepted or
  * ongoing ride any more.
@@ -2025,6 +2128,9 @@ export const startDispatchRecoveryLoop = () => {
     });
     expireStaleAdvanceRides().catch((error) => {
       console.error('Stale goods advance sweep failed', error);
+    });
+    expireOpenPoolRides().catch((error) => {
+      console.error('Open pool expiry sweep failed', error);
     });
     healStaleDriverOnRideFlags().catch((error) => {
       console.error('Stale isOnRide sweep failed', error);
