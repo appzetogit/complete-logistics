@@ -101,7 +101,7 @@ const RequestDetailsModal = ({ request, onClose }) => {
   );
 };
 
-const ActionMenu = ({ row, onViewDetails, onDelete }) => {
+const ActionMenu = ({ row, onViewDetails, onDelete, onTrack, onCancel }) => {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -142,30 +142,23 @@ const ActionMenu = ({ row, onViewDetails, onDelete }) => {
           >
             <Eye size={14} /> View Details
           </button>
-          <button 
-            disabled={isCompleted || isCancelled || isOngoing || hasDriver}
-            onClick={() => handleNotImplemented('Assign Driver')}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-700"
-          >
-            <UserPlus size={14} /> Assign Driver
-          </button>
-          <button 
+          {/* Assign Driver hidden for now (feature pending) */}
+          <button
             onClick={() => handleNotImplemented('Change Status')}
             className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
           >
             <CheckCircle size={14} /> Change Status
           </button>
-          <button 
-            disabled={!isOngoing}
-            onClick={() => handleNotImplemented('Track Request')}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-700"
+          <button
+            onClick={() => { setIsOpen(false); onTrack(); }}
+            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
           >
             <MapPin size={14} /> Track Request
           </button>
           <div className="h-px bg-gray-100 my-1"></div>
-          <button 
+          <button
             disabled={isCompleted || isCancelled}
-            onClick={() => handleNotImplemented('Cancel Request')}
+            onClick={() => { setIsOpen(false); onCancel(row); }}
             className="w-full text-left px-4 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white"
           >
             <XCircle size={14} /> Cancel Request
@@ -251,6 +244,18 @@ const Ongoing = () => {
       setRows((prev) => prev.filter((row) => row.id !== request.id));
     } catch (err) {
       toast.error(err?.message || 'Failed to delete request');
+    }
+  };
+
+  const handleCancel = async (request) => {
+    const confirmed = window.confirm(`Cancel request ${request.requestId}? The rider and driver will be notified and any goods advance refunded. This cannot be undone.`);
+    if (!confirmed) return;
+    try {
+      await adminService.cancelRide(request.id);
+      toast.success('Request cancelled');
+      loadRows();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to cancel request');
     }
   };
 
@@ -489,6 +494,8 @@ const Ongoing = () => {
                         <ActionMenu 
                           row={row} 
                           onViewDetails={() => navigate(`/admin/rides/${row.id}`)}
+                          onTrack={() => navigate(`/admin/rides/${row.id}`)}
+                          onCancel={handleCancel}
                           onDelete={handleDelete}
                         />
                       </td>
