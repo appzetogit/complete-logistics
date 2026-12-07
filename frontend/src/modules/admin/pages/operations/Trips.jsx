@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Filter, MoreVertical, Search, Loader2, ChevronRight, Menu, X, Eye, UserPlus, MapPin, XCircle, FileText } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { adminService } from '../../services/adminService';
+import toast from 'react-hot-toast';
 import ExportButton, { fetchAllPages } from '../../components/ExportButton';
 
 const STATUS_STYLES = {
@@ -178,7 +179,7 @@ const handlePrintInvoice = (trip) => {
 };
 
 // Use Portal for dropdowns or handle within table row? Handling relative to table row.
-const ActionMenu = ({ row, onViewDetails, onPrintInvoice }) => {
+const ActionMenu = ({ row, onViewDetails, onPrintInvoice, onTrack, onCancel }) => {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -214,20 +215,16 @@ const ActionMenu = ({ row, onViewDetails, onPrintInvoice }) => {
           >
             <Eye size={14} /> View Details
           </button>
-          <button 
-            disabled={isCompleted || isCancelled || isOngoing || hasDriver}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-700"
-          >
-            <UserPlus size={14} /> Assign Driver
-          </button>
-          <button 
-            disabled={!isOngoing}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-700"
+          {/* Assign Driver hidden for now (feature pending) */}
+          <button
+            onClick={() => { setIsOpen(false); onTrack(); }}
+            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
           >
             <MapPin size={14} /> Track Trip
           </button>
-          <button 
+          <button
             disabled={isCompleted || isCancelled}
+            onClick={() => { setIsOpen(false); onCancel(row); }}
             className="w-full text-left px-4 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white"
           >
             <XCircle size={14} /> Cancel Trip
@@ -332,6 +329,18 @@ const Trips = () => {
   useEffect(() => {
     loadRows();
   }, [loadRows]);
+
+  const handleCancel = async (row) => {
+    const confirmed = window.confirm(`Cancel trip ${row.requestId || ''}? The rider and driver will be notified. This cannot be undone.`);
+    if (!confirmed) return;
+    try {
+      await adminService.cancelRide(row.id);
+      toast.success('Trip cancelled');
+      loadRows();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to cancel trip');
+    }
+  };
 
   // Frontend Filtering
   const filteredRows = useMemo(() => {
@@ -601,6 +610,8 @@ const Trips = () => {
                         <ActionMenu 
                           row={row} 
                           onViewDetails={() => navigate(`/admin/rides/${row.id}`)}
+                          onTrack={() => navigate(`/admin/rides/${row.id}`)}
+                          onCancel={handleCancel}
                           onPrintInvoice={() => handlePrintInvoice(row)}
                         />
                       </td>
