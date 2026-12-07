@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Filter, MoreVertical, Search, Loader2, ChevronRight, Menu, X, Eye, UserPlus, MapPin, XCircle, FileText } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { adminService } from '../../services/adminService';
@@ -244,6 +245,7 @@ const ActionMenu = ({ row, onViewDetails, onPrintInvoice }) => {
 };
 
 const Trips = () => {
+  const navigate = useNavigate();
   const [selectedTrip, setSelectedTrip] = useState(null);
   const [activeTab, setActiveTab] = useState('All');
   const [searchInput, setSearchInput] = useState('');
@@ -598,7 +600,7 @@ const Trips = () => {
                       <td className="px-4 py-2 text-right">
                         <ActionMenu 
                           row={row} 
-                          onViewDetails={() => setSelectedTrip(row)} 
+                          onViewDetails={() => navigate(`/admin/rides/${row.id}`)}
                           onPrintInvoice={() => handlePrintInvoice(row)}
                         />
                       </td>
