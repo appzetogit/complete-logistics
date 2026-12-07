@@ -117,6 +117,11 @@ export const createDefaultBusinessSettings = () => ({
     max_dist_secondary_ride: '2',
     enable_my_route_booking_feature: '0',
     how_many_times_a_driver_can_enable_the_my_route_booking_per_day: '1',
+    // Open ride pool: '1' = a request no driver accepts goes into an open pool that any
+    // eligible driver can accept from their app (instead of being cancelled). '0' = current flow.
+    open_pool_enabled: '0',
+    // Global duration (minutes) an open-pool ride stays available before it auto-cancels.
+    open_pool_duration_minutes: '30',
   },
   bid_ride: {
     bidding_low_percentage: '10',

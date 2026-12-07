@@ -281,6 +281,13 @@ const rideSchema = new mongoose.Schema(
       enum: Object.values(RIDE_LIVE_STATUS),
       default: RIDE_LIVE_STATUS.SEARCHING,
     },
+    // Open ride pool (admin feature, gated by transport_ride.open_pool_enabled):
+    // when no driver accepts, instead of cancelling, the ride can stay SEARCHING +
+    // unassigned in an open pool that any eligible driver may accept until
+    // openPoolExpiresAt. Fields are inert until the open-pool flow is enabled.
+    isOpenPool: { type: Boolean, default: false },
+    openPoolEnteredAt: { type: Date, default: null },
+    openPoolExpiresAt: { type: Date, default: null, index: true },
     pickupLocation: {
       type: {
         type: String,

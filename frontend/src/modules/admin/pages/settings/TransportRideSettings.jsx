@@ -61,6 +61,7 @@ const TransportRideSettings = () => {
 
   const radiusError = validateRadius(settings);
   const customRadiusOn = String(settings.allow_driver_custom_search_radius ?? '0') === '1';
+  const openPoolOn = String(settings.open_pool_enabled ?? '0') === '1';
 
   const handleUpdate = async () => {
     if (radiusError) {
@@ -186,6 +187,54 @@ const TransportRideSettings = () => {
                      {customRadiusOn ? '' : ' (when custom radius is on)'}. Default: {Number(settings.driver_search_radius)} km.
                    </p>
                  )}
+               </div>
+             </div>
+
+             {/* Open Ride Pool */}
+             <div className="mb-8 rounded-xl border border-gray-200 overflow-hidden">
+               <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-3 bg-gray-50/60">
+                 <div className="w-1 h-5 bg-yellow-400 rounded-full"></div>
+                 <h4 className="text-[13px] font-bold text-gray-700 uppercase tracking-tight">Open Ride Pool</h4>
+               </div>
+               <div className="p-5 space-y-5">
+                 <p className="text-sm text-gray-500">
+                   When on, a request that no driver accepts is not cancelled — it stays in an open pool that any
+                   eligible driver can accept from their app, until the duration below passes. When off, the current
+                   flow is unchanged (the request is cancelled once no driver accepts).
+                 </p>
+
+                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50/50 px-4 py-3">
+                   <div>
+                     <p className="text-sm font-semibold text-gray-900">Enable Open Ride Pool</p>
+                     <p className="text-xs text-gray-500 mt-0.5">
+                       {openPoolOn
+                         ? 'On: unaccepted requests move to the open pool and stay available for the duration below.'
+                         : 'Off: unaccepted requests are cancelled (current behaviour).'}
+                     </p>
+                   </div>
+                   <button
+                     type="button"
+                     role="switch"
+                     aria-checked={openPoolOn}
+                     onClick={() => handleChange('open_pool_enabled', openPoolOn ? '0' : '1')}
+                     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${openPoolOn ? 'bg-yellow-400' : 'bg-gray-300'}`}
+                   >
+                     <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${openPoolOn ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                   </button>
+                 </div>
+
+                 <div className="sm:max-w-xs">
+                   <InputField
+                      label="Open pool duration (minutes)"
+                      name="open_pool_duration_minutes"
+                      value={settings.open_pool_duration_minutes ?? '30'}
+                      onChange={handleChange}
+                      type="number"
+                   />
+                   <p className="text-xs text-gray-500 mt-1">
+                     Applies to every open-pool ride. A ride stays available this many minutes, then auto-cancels.
+                   </p>
+                 </div>
                </div>
              </div>
 
