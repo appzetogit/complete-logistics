@@ -233,11 +233,18 @@ const matchDispatchDrivers = async ({
   dispatchVehicleTypeIds,
   driverRadius = null,
 }) => {
+  // Service-category gate: a delivery (parcel) ride only reaches drivers set to delivery, a taxi
+  // ride only those set to taxi. Anything else (intercity/pooling) stays ungated. See
+  // buildServiceCategoryGate — drivers with no explicit taxi/delivery marker stay dispatchable.
+  const rideTransport = normalizeRideTransportType(ride);
+  const serviceCategory = rideTransport === 'delivery' ? 'delivery' : rideTransport === 'taxi' ? 'taxi' : null;
+
   const sharedOptions = {
     maxDistance: radius,
     driverRadius,
     vehicleTypeId: ride.vehicleTypeId,
     vehicleTypeIds: dispatchVehicleTypeIds,
+    serviceCategory,
   };
 
   let result = await matchDrivers(ride.pickupLocation.coordinates, {
@@ -1126,7 +1133,7 @@ export const getOpenPoolRidesForDriver = async (driverId) => {
   }
 
   const driver = await Driver.findById(safeDriverId)
-    .select('vehicleTypeId vehicleType vehicleIconType isOnline isOnRide wallet');
+    .select('vehicleTypeId vehicleType vehicleIconType serviceCategories isOnline isOnRide wallet');
   if (!driver || !driver.isOnline || driver.isOnRide || driver.wallet?.isBlocked) {
     return [];
   }

@@ -16,36 +16,24 @@ import {
 } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { adminService } from '../../services/adminService';
-import { useTaxiTransportTypes } from '../../../../shared/hooks/useTaxiTransportTypes';
 
-// "Taxi" covers both city taxi and outstation rides: it turns on (or off) both categories together.
+// Service selection uses the vehicle type's capability (its transport_type) as the ceiling.
+// Vehicle Type is the source of truth; the driver's active services are a subset of it.
 const serviceCategoryOptions = [
-  { value: 'taxi', label: 'Taxi', values: ['taxi', 'outstation'] },
-  // { value: 'outstation', label: 'Outstation' }, // merged into Taxi
+  { value: 'taxi', label: 'Taxi' },
   { value: 'delivery', label: 'Delivery' },
-  // { value: 'pooling', label: 'Pooling' }, // hidden for now
 ];
 
-const normalizeTransportTypeForSelect = (value, options = []) => {
-  const normalizedValue = String(value || '').trim().toLowerCase();
-  if (!normalizedValue) return '';
-
-  const availableNames = options.map((item) => String(item.name || '').trim().toLowerCase());
-  if (availableNames.includes(normalizedValue)) {
-    return normalizedValue;
-  }
-
-  if (normalizedValue === 'both' && availableNames.includes('all')) {
-    return 'all';
-  }
-
-  if (normalizedValue === 'all' && availableNames.includes('both')) {
-    return 'both';
-  }
-
-  return normalizedValue;
+// Vehicle transport_type -> the service categories a driver of that vehicle may be set to.
+const allowedServiceCategoriesForCapability = (transportType) => {
+  const t = String(transportType || '').trim().toLowerCase();
+  if (t === 'delivery') return ['delivery'];
+  if (t === 'both' || t === 'all') return ['taxi', 'delivery'];
+  if (t === 'pooling') return ['pooling'];
+  return ['taxi'];
 };
 
+// Load-time: map any stored categories down to the taxi/delivery vocabulary the gate uses.
 const normalizeServiceCategories = (value, fallback = 'taxi') => {
   const rawValues = Array.isArray(value)
     ? value
@@ -56,30 +44,22 @@ const normalizeServiceCategories = (value, fallback = 'taxi') => {
   const normalized = [...new Set(
     rawValues
       .map((item) => String(item || '').trim().toLowerCase())
-      .flatMap((item) => item === 'both' ? ['taxi', 'outstation'] : item ? [item] : [])
-      // keep every known category (also hidden ones like pooling) so saving never drops them silently
-      .filter((item) => ['taxi', 'outstation', 'delivery', 'pooling'].includes(item)),
+      // "outstation" was historically bundled with taxi; treat it as taxi.
+      .flatMap((item) => (item === 'both' ? ['taxi', 'delivery'] : item === 'outstation' ? ['taxi'] : item ? [item] : []))
+      .filter((item) => ['taxi', 'delivery'].includes(item)),
   )];
 
-  if (normalized.length > 0) {
-    // Taxi and Outstation are one choice now: having either means both.
-    if (normalized.includes('taxi') || normalized.includes('outstation')) {
-      return [...new Set([...normalized, 'taxi', 'outstation'])];
-    }
-    return normalized;
-  }
+  if (normalized.length > 0) return normalized;
 
   const fallbackValue = String(fallback || 'taxi').trim().toLowerCase();
-  if (fallbackValue === 'both') {
-    return ['taxi', 'outstation'];
-  }
-
+  if (fallbackValue === 'both' || fallbackValue === 'all') return ['taxi', 'delivery'];
   if (fallbackValue === 'delivery') return ['delivery'];
-  return ['taxi', 'outstation'];
+  return ['taxi'];
 };
 
 const getVehicleTypeId = (item = {}) => String(item?._id || item?.id || '');
 const getVehicleTypeLabel = (item = {}) => item?.vehicle_type || item?.name || item?.type || 'Vehicle';
+const getVehicleCapability = (item = {}) => String(item?.transport_type || '').trim().toLowerCase();
 
 const EditDriver = () => {
   const navigate = useNavigate();
@@ -91,7 +71,6 @@ const EditDriver = () => {
   const [locations, setLocations] = useState([]);
   const [zones, setZones] = useState([]);
   const [countries, setCountries] = useState([]);
-  const { transportTypes } = useTaxiTransportTypes();
   const [vehicleTypes, setVehicleTypes] = useState([]);
   const [vehicleTypeFallbackOption, setVehicleTypeFallbackOption] = useState(null);
   const [success, setSuccess] = useState(false);
@@ -107,7 +86,6 @@ const EditDriver = () => {
     email: '',
     password: '',
     confirmPassword: '',
-    transportType: 'taxi',
     serviceCategories: ['taxi'],
     vehicleType: '',
     vehicleMake: '',
@@ -187,7 +165,6 @@ const EditDriver = () => {
             email: d.email || d.user_id?.email || onboardingPersonal.email || '',
             password: '',
             confirmPassword: '',
-            transportType: d.transport_type || d.register_for || d.registerFor || onboardingVehicle.registerFor || 'taxi',
             serviceCategories: normalizeServiceCategories(
               d.service_categories ||
               d.serviceCategories ||
@@ -217,21 +194,12 @@ const EditDriver = () => {
     fetchInitialData();
   }, [id]);
 
+  // All vehicle types (taxi, delivery, both). The vehicle type now drives the service options,
+  // so the list is no longer pre-filtered by a separate transport-type field.
   useEffect(() => {
-    if (!transportTypes.length) return;
-
-    setFormData((prev) => {
-      const normalized = normalizeTransportTypeForSelect(prev.transportType, transportTypes);
-      return normalized === prev.transportType ? prev : { ...prev, transportType: normalized };
-    });
-  }, [transportTypes]);
-
-  useEffect(() => {
-    const fetchVehiclesForArea = async () => {
-      if (!formData.transportType) return;
+    const fetchAllVehicleTypes = async () => {
       try {
-        const typeFilter = formData.transportType.toLowerCase() === 'delivery' ? 'delivery' : 'taxi';
-        const res = await adminService.getVehicleTypes(typeFilter);
+        const res = await adminService.getVehicleTypes();
         if (res?.data) {
           setVehicleTypes(Array.isArray(res.data) ? res.data : (res.data?.results || []));
         }
@@ -239,8 +207,8 @@ const EditDriver = () => {
         console.error("Vehicle types error:", e);
       }
     };
-    fetchVehiclesForArea();
-  }, [formData.transportType]);
+    fetchAllVehicleTypes();
+  }, []);
 
   useEffect(() => {
     if (!vehicleTypes.length || !formData.vehicleType) return;
@@ -295,21 +263,27 @@ const EditDriver = () => {
       }
     }
     
+    // Vehicle Type is the capability: picking one resets the service selection to that type's
+    // full capability (a "both" vehicle starts with Taxi + Delivery both selected).
+    if (name === 'vehicleType') {
+      const selected = vehicleTypes.find((item) => String(getVehicleTypeId(item)) === String(value));
+      const allowed = allowedServiceCategoriesForCapability(getVehicleCapability(selected));
+      setFormData((prev) => ({ ...prev, vehicleType: value, serviceCategories: allowed }));
+      return;
+    }
+
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
-  const toggleServiceCategory = (values) => {
-    const list = Array.isArray(values) ? values : [values];
+  const toggleServiceCategory = (value) => {
     setFormData((prev) => {
-      const exists = list.some((value) => prev.serviceCategories.includes(value));
-      const nextServiceCategories = exists
-        ? prev.serviceCategories.filter((item) => !list.includes(item))
-        : [...new Set([...prev.serviceCategories, ...list])];
-
-      return {
-        ...prev,
-        serviceCategories: nextServiceCategories,
-      };
+      const has = prev.serviceCategories.includes(value);
+      let next = has
+        ? prev.serviceCategories.filter((item) => item !== value)
+        : [...new Set([...prev.serviceCategories, value])];
+      // At least one service must stay selected.
+      if (next.length === 0) next = [value];
+      return { ...prev, serviceCategories: next };
     });
   };
 
@@ -334,14 +308,19 @@ const EditDriver = () => {
       const selectedVehicleTypeLabel = selectedVehicleType
         ? getVehicleTypeLabel(selectedVehicleType)
         : vehicleTypeFallbackOption?.label || formData.vehicleType;
+      // Transport type is no longer a separate field: the backend derives it from the service
+      // selection (which is itself bounded by the chosen vehicle type's capability).
+      const derivedRegisterFor =
+        formData.serviceCategories.includes('taxi') && formData.serviceCategories.includes('delivery')
+          ? 'both'
+          : formData.serviceCategories.includes('delivery')
+            ? 'delivery'
+            : 'taxi';
       const payload = {
         name: formData.name,
         email: formData.email,
         mobile: formData.mobile,
         gender: formData.gender.toLowerCase(),
-        transport_type: formData.transportType.toLowerCase(),
-        register_for: formData.transportType.toLowerCase(),
-        registerFor: formData.transportType.toLowerCase(),
         service_categories: formData.serviceCategories,
         serviceCategories: formData.serviceCategories,
         car_make: formData.vehicleMake,
@@ -357,7 +336,7 @@ const EditDriver = () => {
         country: formData.country,
         onboarding: {
           vehicle: {
-            registerFor: formData.transportType.toLowerCase(),
+            registerFor: derivedRegisterFor,
             serviceCategories: formData.serviceCategories,
             locationId: formData.area,
             vehicleTypeId: formData.vehicleType,
@@ -398,6 +377,23 @@ const EditDriver = () => {
       setIsLoading(false);
     }
   };
+
+  // Capability of the currently selected vehicle type → which services can be ticked.
+  const selectedVehicleRecord = vehicleTypes.find(
+    (item) => String(getVehicleTypeId(item)) === String(formData.vehicleType),
+  );
+  const selectedCapability = getVehicleCapability(selectedVehicleRecord);
+  const allowedCategories = allowedServiceCategoriesForCapability(selectedCapability);
+  const capabilityLabel =
+    selectedCapability === 'both' || selectedCapability === 'all'
+      ? 'Taxi + Delivery'
+      : selectedCapability === 'delivery'
+        ? 'Delivery'
+        : selectedCapability === 'pooling'
+          ? 'Pooling'
+          : selectedCapability === 'taxi'
+            ? 'Taxi'
+            : '';
 
   // --- Shared input class ---
   const inputClass = "w-full border border-gray-200 rounded-lg px-4 py-2.5 text-sm text-gray-800 bg-white focus:border-yellow-400 focus:ring-1 focus:ring-yellow-400 outline-none transition-colors";
@@ -580,52 +576,8 @@ const EditDriver = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <div>
-                <label className={labelClass}>Transport Type *</label>
-                <select 
-                  name="transportType"
-                  required
-                  value={formData.transportType}
-                  onChange={handleChange}
-                  className={inputClass}
-                >
-                  <option value="">Select Transport Type</option>
-                  {/* Pooling hidden for now: remove this filter to show it again. */}
-                  {transportTypes.filter((t) => String(t.name || '').toLowerCase() !== 'pooling').map(t => (
-                    <option key={t.id || t._id} value={t.name}>{t.display_name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="md:col-span-2">
-                <label className={labelClass}>Service Categories</label>
-                <div className="flex flex-wrap gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                  {serviceCategoryOptions.map((option) => {
-                    const optionValues = option.values || [option.value];
-                    const selected = optionValues.some((value) => formData.serviceCategories.includes(value));
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => toggleServiceCategory(optionValues)}
-                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                          selected
-                            ? 'bg-yellow-400 text-black'
-                            : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-100'
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-1 text-xs text-gray-500">
-                  Matches the service selection used during driver onboarding.
-                </p>
-              </div>
-
-              <div>
                 <label className={labelClass}>Vehicle Type *</label>
-                <select 
+                <select
                   name="vehicleType"
                   required
                   value={formData.vehicleType}
@@ -641,6 +593,43 @@ const EditDriver = () => {
                     <option key={getVehicleTypeId(vt)} value={getVehicleTypeId(vt)}>{getVehicleTypeLabel(vt)}</option>
                   ))}
                 </select>
+                {capabilityLabel ? (
+                  <p className="mt-1 text-xs text-gray-500">
+                    This vehicle supports: <span className="font-semibold text-gray-700">{capabilityLabel}</span>
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="md:col-span-2">
+                <label className={labelClass}>Service Categories *</label>
+                <div className="flex flex-wrap gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  {serviceCategoryOptions.map((option) => {
+                    const allowed = allowedCategories.includes(option.value);
+                    const selected = formData.serviceCategories.includes(option.value);
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        disabled={!allowed}
+                        onClick={() => allowed && toggleServiceCategory(option.value)}
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          !allowed
+                            ? 'bg-gray-100 text-gray-300 cursor-not-allowed'
+                            : selected
+                              ? 'bg-yellow-400 text-black'
+                              : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-100'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1 text-xs text-gray-500">
+                  {formData.vehicleType
+                    ? 'Tick the services this driver should get requests for. A “both” vehicle starts with both selected; untick one to narrow (e.g. Taxi only).'
+                    : 'Select a vehicle type first — its capability decides the available services.'}
+                </p>
               </div>
 
               <div>

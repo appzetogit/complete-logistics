@@ -624,6 +624,41 @@ const normalizeDriverServiceCategories = (value, fallback = 'taxi') => {
     : ['taxi'];
 };
 
+// Vehicle transport_type → service categories a driver of that type may carry. This is the
+// capability ceiling; a driver's actual selection is a subset of it. Kept to taxi/delivery (the
+// dispatch gate's vocabulary); pooling left intact for its own flow.
+const allowedServiceCategoriesForTransport = (transportType) => {
+  const t = String(transportType || '').trim().toLowerCase();
+  if (t === 'delivery') return ['delivery'];
+  if (t === 'both' || t === 'all') return ['taxi', 'delivery'];
+  if (t === 'pooling') return ['pooling'];
+  return ['taxi'];
+};
+
+// Clamp a requested selection to the vehicle's capability. 'both'/'all' expand to taxi+delivery.
+// Never returns empty — falls back to the full capability so a driver is never left un-dispatchable.
+const clampServiceCategoriesToCapability = (requested, transportType) => {
+  const allowed = allowedServiceCategoriesForTransport(transportType);
+  const raw = Array.isArray(requested)
+    ? requested
+    : typeof requested === 'string' ? requested.split(',') : [];
+  const tokens = raw
+    .map((v) => String(v || '').trim().toLowerCase())
+    .flatMap((v) => (v === 'both' || v === 'all' ? ['taxi', 'delivery'] : v ? [v] : []));
+  const picked = [...new Set(tokens)].filter((c) => allowed.includes(c));
+  return picked.length ? picked : allowed;
+};
+
+// Single source of truth: derive the legacy registerFor label from the service selection.
+const registerForFromServiceCategories = (categories = []) => {
+  const hasTaxi = categories.includes('taxi');
+  const hasDelivery = categories.includes('delivery');
+  if (hasTaxi && hasDelivery) return 'both';
+  if (hasDelivery) return 'delivery';
+  if (hasTaxi) return 'taxi';
+  return categories[0] || 'taxi';
+};
+
 const normalizeDeliveryCategory = (value = '') => {
   const normalized = String(value || '').trim().toLowerCase();
   if (normalized === 'trucks') return 'trucks';
@@ -5434,10 +5469,20 @@ export const createDriver = async (payload = {}, currentAdmin = null) => {
     payload.approve !== undefined
       ? Boolean(payload.approve)
       : !['pending', 'disapproved', 'inactive', 'rejected'].includes(status);
-  const serviceCategories = normalizeDriverServiceCategories(
+  // Active subset of the vehicle type's capability (drives the dispatch gate).
+  const serviceCategories = clampServiceCategoriesToCapability(
     payload.serviceCategories ?? payload.service_categories,
-    registerFor,
+    vehicleRecord?.transport_type,
   );
+  // When the admin UI sends only the selection (no explicit transport type), keep registerFor in step.
+  const explicitTransportSent =
+    payload.transport_type !== undefined ||
+    payload.transportType !== undefined ||
+    payload.register_for !== undefined ||
+    payload.registerFor !== undefined;
+  const effectiveRegisterFor = explicitTransportSent
+    ? registerFor
+    : registerForFromServiceCategories(serviceCategories);
   const onboardingPayload =
     payload.onboarding && typeof payload.onboarding === 'object' && !Array.isArray(payload.onboarding)
       ? payload.onboarding
@@ -5472,7 +5517,7 @@ export const createDriver = async (payload = {}, currentAdmin = null) => {
       payload.vehicle_year ?? payload.vehicleYear ?? payload.car_year ?? payload.onboarding?.vehicleYear ?? payload.onboarding?.vehicle?.year,
     ),
     vehicleNumber: String(payload.vehicle_number || payload.vehicleNumber || payload.car_number || '').trim(),
-    registerFor,
+    registerFor: effectiveRegisterFor,
     serviceCategories,
     city,
     approve,
@@ -5624,6 +5669,27 @@ export const updateDriver = async (id, payload, currentAdmin = null) => {
 
   if (payload.onboarding !== undefined) {
     update.onboarding = payload.onboarding;
+  }
+
+  // Service categories = active subset of the vehicle type's capability (drives the dispatch gate).
+  const serviceCategoriesInput = payload.serviceCategories ?? payload.service_categories;
+  if (serviceCategoriesInput !== undefined) {
+    let transportType = null;
+    if ('vehicleTypeId' in update) {
+      transportType = update.vehicleTypeId
+        ? (await Vehicle.findById(update.vehicleTypeId).select('transport_type').lean())?.transport_type || null
+        : null;
+    } else {
+      const existing = await Driver.findById(id).select('vehicleTypeId').lean();
+      transportType = existing?.vehicleTypeId
+        ? (await Vehicle.findById(existing.vehicleTypeId).select('transport_type').lean())?.transport_type || null
+        : null;
+    }
+    update.serviceCategories = clampServiceCategoriesToCapability(serviceCategoriesInput, transportType);
+    // Keep registerFor in step unless the admin explicitly sent a transport type.
+    if (transportTypeValue === undefined) {
+      update.registerFor = registerForFromServiceCategories(update.serviceCategories);
+    }
   }
 
   const driver = await Driver.findByIdAndUpdate(id, update, { returnDocument: 'after' });
@@ -7694,8 +7760,25 @@ export const updateVehicleType = async (id, payload) => {
     vehicle.required_document_ids = normalizeVehicleDocumentIds(payload.required_document_ids).map(toObjectId);
   }
 
+  // Capability is the source of truth: when the catalog transport_type changes, every driver of this
+  // vehicle type is reconciled to the new capability (taxi→all taxi, delivery→all delivery, both→all
+  // taxi+delivery). This is the "change the vehicle, all its drivers follow" behaviour admins expect.
+  const transportTypeChanged = payload.transport_type !== undefined && vehicle.isModified('transport_type');
+  const newTransportType = vehicle.transport_type;
+
   await vehicle.save();
   publicVehicleCatalogCache = { value: null, expiresAt: 0 };
+
+  if (transportTypeChanged) {
+    const allowed = allowedServiceCategoriesForTransport(newTransportType);
+    const set = { serviceCategories: allowed };
+    const registerFor = registerForFromServiceCategories(allowed);
+    if (['taxi', 'delivery', 'both'].includes(registerFor)) {
+      set.registerFor = registerFor;
+    }
+    await Driver.updateMany({ vehicleTypeId: vehicle._id }, { $set: set });
+  }
+
   return vehicle.toObject();
 };
 

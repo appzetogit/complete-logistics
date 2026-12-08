@@ -870,6 +870,26 @@ const normalizeRideTransportType = (value = 'taxi') => {
   return normalized;
 };
 
+// Same fail-open service-category gate used by dispatch (matchingService.buildServiceCategoryGate):
+// block a configured driver from the other service, but never a driver with no taxi/delivery marker.
+const buildServiceCategoryAcceptGate = (ride) => {
+  const serviceType = String(ride?.serviceType || '').trim().toLowerCase();
+  if (serviceType === 'intercity') return null;
+  const serviceCategory = serviceType === 'parcel' ? 'delivery' : 'taxi';
+  return {
+    $or: [
+      { serviceCategories: serviceCategory },
+      { serviceCategories: { $nin: ['taxi', 'delivery'] } },
+    ],
+  };
+};
+
+const withServiceCategoryGate = (ride, vehicleFilter) => {
+  const gate = buildServiceCategoryAcceptGate(ride);
+  if (!gate) return vehicleFilter;
+  return { $and: [vehicleFilter, gate] };
+};
+
 const buildDriverVehicleAcceptFilter = async (ride) => {
   const vehicleTypeIds = normalizeVehicleTypeIds(ride.dispatchVehicleTypeIds || [], ride.vehicleTypeId);
 
@@ -891,16 +911,28 @@ const buildDriverVehicleAcceptFilter = async (ride) => {
         : []),
     ];
 
-    return clauses.length > 1 ? { $or: clauses } : clauses[0] || {};
+    return withServiceCategoryGate(ride, clauses.length > 1 ? { $or: clauses } : clauses[0] || {});
   }
 
-  return { vehicleTypeId: { $in: vehicleTypeIds } };
+  return withServiceCategoryGate(ride, { vehicleTypeId: { $in: vehicleTypeIds } });
 };
 
 // Inverse of buildDriverVehicleAcceptFilter: does THIS driver's vehicle qualify for the ride?
 // Used by the open-pool listing so a driver only sees rides their vehicle can take. A ride with
 // no vehicle constraint is open to everyone (same as the filter returning {}).
 export const isDriverEligibleForRideVehicle = (driver, ride) => {
+  // Service-category gate (fail-open, mirrors buildServiceCategoryAcceptGate): hide a configured
+  // driver's cross-service rides, but never gate a driver with no explicit taxi/delivery marker.
+  const serviceType = String(ride?.serviceType || '').trim().toLowerCase();
+  if (serviceType !== 'intercity') {
+    const needed = serviceType === 'parcel' ? 'delivery' : 'taxi';
+    const cats = Array.isArray(driver?.serviceCategories) ? driver.serviceCategories.map(String) : [];
+    const hasMarker = cats.includes('taxi') || cats.includes('delivery');
+    if (hasMarker && !cats.includes(needed)) {
+      return false;
+    }
+  }
+
   const vehicleTypeIds = normalizeVehicleTypeIds(ride?.dispatchVehicleTypeIds || [], ride?.vehicleTypeId).map(String);
   if (vehicleTypeIds.length) {
     return Boolean(driver?.vehicleTypeId) && vehicleTypeIds.includes(String(driver.vehicleTypeId));
