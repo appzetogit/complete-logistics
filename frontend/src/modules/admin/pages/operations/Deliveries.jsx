@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, Filter, LoaderCircle, MoreVertical, Search, CheckCircle, Clock, XCircle, MapPin, Truck, ChevronRight, X, FileText, UserPlus, Eye, Download, User, CreditCard } from 'lucide-react';
+import { ChevronDown, Filter, LoaderCircle, MoreVertical, Search, CheckCircle, Clock, XCircle, MapPin, Truck, ChevronRight, X, FileText, UserPlus, Eye, Download, User } from 'lucide-react';
 import { adminService } from '../../services/adminService';
 import toast from 'react-hot-toast';
 import ExportButton from '../../components/ExportButton';
@@ -211,40 +211,9 @@ const ActionMenu = ({ row, onViewDetails, onPrintInvoice, onTrack, onCancel }) =
           >
             <Eye size={14} /> View Details
           </button>
-          {/* Assign Driver hidden for now (feature pending) */}
-          <button
-            onClick={() => handleNotImplemented('Change Status')}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
-          >
-            <CheckCircle size={14} /> Change Status
-          </button>
-          <button
-            onClick={() => { setIsOpen(false); onTrack(); }}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
-          >
-            <MapPin size={14} /> Track Delivery
-          </button>
+          {/* Change Status, Track Delivery, Customer/Driver/Payment Details hidden per request. */}
           <div className="h-px bg-gray-100 my-1"></div>
-          <button 
-            onClick={() => handleNotImplemented('Customer Details')}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
-          >
-            <User size={14} /> Customer Details
-          </button>
-          <button 
-            onClick={() => handleNotImplemented('Driver Details')}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
-          >
-            <Truck size={14} /> Driver Details
-          </button>
-          <button 
-            onClick={() => handleNotImplemented('Payment Details')}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
-          >
-            <CreditCard size={14} /> Payment Details
-          </button>
-          <div className="h-px bg-gray-100 my-1"></div>
-          <button 
+          <button
             onClick={() => { setIsOpen(false); onPrintInvoice(); }}
             className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
           >
