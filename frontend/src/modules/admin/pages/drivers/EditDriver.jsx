@@ -384,6 +384,26 @@ const EditDriver = () => {
   );
   const selectedCapability = getVehicleCapability(selectedVehicleRecord);
   const allowedCategories = allowedServiceCategoriesForCapability(selectedCapability);
+  // Group the vehicle-type list by capability so the admin can see which types are taxi, delivery or both.
+  const groupedVehicleTypes = (() => {
+    const buckets = { taxi: [], delivery: [], both: [], pooling: [], other: [] };
+    vehicleTypes.forEach((vt) => {
+      const t = getVehicleCapability(vt);
+      if (t === 'both' || t === 'all') buckets.both.push(vt);
+      else if (t === 'delivery') buckets.delivery.push(vt);
+      else if (t === 'pooling') buckets.pooling.push(vt);
+      else if (t === 'taxi') buckets.taxi.push(vt);
+      else buckets.other.push(vt);
+    });
+    return [
+      { label: 'Taxi (ride)', items: buckets.taxi },
+      { label: 'Delivery', items: buckets.delivery },
+      { label: 'Both (taxi + delivery)', items: buckets.both },
+      { label: 'Pooling', items: buckets.pooling },
+      { label: 'Other', items: buckets.other },
+    ].filter((group) => group.items.length);
+  })();
+
   const capabilityLabel =
     selectedCapability === 'both' || selectedCapability === 'all'
       ? 'Taxi + Delivery'
@@ -589,8 +609,12 @@ const EditDriver = () => {
                   !vehicleTypes.some((vt) => String(getVehicleTypeId(vt)) === String(vehicleTypeFallbackOption.value)) ? (
                     <option value={vehicleTypeFallbackOption.value}>{vehicleTypeFallbackOption.label}</option>
                   ) : null}
-                  {vehicleTypes.map(vt => (
-                    <option key={getVehicleTypeId(vt)} value={getVehicleTypeId(vt)}>{getVehicleTypeLabel(vt)}</option>
+                  {groupedVehicleTypes.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.items.map((vt) => (
+                        <option key={getVehicleTypeId(vt)} value={getVehicleTypeId(vt)}>{getVehicleTypeLabel(vt)}</option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
                 {capabilityLabel ? (
