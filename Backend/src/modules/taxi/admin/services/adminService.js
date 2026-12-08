@@ -6,7 +6,7 @@ import {
   storeDriverImage,
   storeInlineImagesDeep,
 } from '../../driver/services/driverImageService.js';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt, createHash } from 'node:crypto';
 import { ApiError } from '../../../../utils/ApiError.js';
 import { env } from '../../../../config/env.js';
 import { createDefaultAdminState } from '../data/defaultAdminState.js';
@@ -6419,6 +6419,12 @@ export const listServiceLocations = async (currentAdmin = null) => {
   return ServiceLocation.find({}).populate('state_id', 'name code').sort({ createdAt: -1 }).lean();
 };
 
+// Countries are a derived list (no DB collection), so their id must be STABLE across calls —
+// otherwise a saved driver.country never matches the dropdown options on the next edit and the admin
+// has to re-pick it every time. Derive a deterministic ObjectId-shaped id from the country name.
+const stableCountryId = (name) =>
+  createHash('md5').update(String(name || '').trim().toLowerCase()).digest('hex').slice(0, 24);
+
 export const listCountries = async () => {
   const locations = await listServiceLocations();
   const countriesFromLocations = locations
@@ -6426,19 +6432,19 @@ export const listCountries = async () => {
     .filter(Boolean)
     .map((country) =>
       typeof country === 'object'
-        ? country
+        ? { ...country, _id: country._id || stableCountryId(country.name) }
         : {
-          _id: nextId(),
+          _id: stableCountryId(country),
           name: String(country),
           code: String(country).slice(0, 2).toUpperCase(),
         },
     );
 
   const merged = [
-    { _id: nextId(), name: 'India', code: 'IN' },
-    { _id: nextId(), name: 'United Arab Emirates', code: 'AE' },
-    { _id: nextId(), name: 'United Kingdom', code: 'GB' },
-    { _id: nextId(), name: 'United States', code: 'US' },
+    { _id: stableCountryId('India'), name: 'India', code: 'IN' },
+    { _id: stableCountryId('United Arab Emirates'), name: 'United Arab Emirates', code: 'AE' },
+    { _id: stableCountryId('United Kingdom'), name: 'United Kingdom', code: 'GB' },
+    { _id: stableCountryId('United States'), name: 'United States', code: 'US' },
     ...countriesFromLocations,
   ];
 
