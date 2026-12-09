@@ -3,7 +3,7 @@ import { normalizePoint } from '../../../../utils/geo.js';
 import { GoodsType } from '../../admin/models/GoodsType.js';
 import { Vehicle } from '../../admin/models/Vehicle.js';
 import { startDispatchFlow } from '../../services/dispatchService.js';
-import { computeGoodsAdvance, getAdvanceOptions, getGoodsAdvanceConfig } from './goodsAdvanceService.js';
+import { computeGoodsAdvance, getAdvanceOptions, getGoodsAdvanceConfig, isAdvanceEnabledForVehicle } from './goodsAdvanceService.js';
 import { resolveDeliveryPricing } from '../../services/deliveryPricingService.js';
 import { Delivery } from '../models/Delivery.js';
 import { User } from '../models/User.js';
@@ -323,8 +323,12 @@ export const quoteDeliveryFare = async ({
   };
 
   // Goods need an advance paid online before dispatch; the rest is paid at completion.
+  // The admin may limit the advance to selected goods vehicles (empty list = all).
   const advanceConfig = await getGoodsAdvanceConfig();
-  const advance = computeGoodsAdvance({ fare: breakdown.total, percent: advanceConfig.percent });
+  const advanceEnabled = isAdvanceEnabledForVehicle(advanceConfig, String(vehicle._id));
+  const advance = advanceEnabled
+    ? computeGoodsAdvance({ fare: breakdown.total, percent: advanceConfig.percent })
+    : { percent: 0, amount: 0, remainingAmount: breakdown.total };
 
   // A free ride or an active subscription covers the whole booking: the rider pays nothing and no
   // advance is taken (the booking waives it the same way), so the quote must say so.
@@ -353,7 +357,7 @@ export const quoteDeliveryFare = async ({
     advancePercent: coveredBy ? 0 : advance.percent,
     advanceAmount: coveredBy ? 0 : advance.amount,
     remainingAmount: coveredBy ? 0 : advance.remainingAmount,
-    advanceOptions: coveredBy ? [] : getAdvanceOptions(advanceConfig),
+    advanceOptions: coveredBy || !advanceEnabled ? [] : getAdvanceOptions(advanceConfig),
     // Rider cancels after paying: this % of the fare is kept, the rest of the advance is refunded.
     advanceCancelKeepPercent: coveredBy ? 0 : advanceConfig.cancelKeepPercent,
     // cash / online / wallet the admin allows for this vehicle: from the very Set Price rule that priced this quote

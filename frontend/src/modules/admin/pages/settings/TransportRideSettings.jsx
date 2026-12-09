@@ -41,6 +41,7 @@ const TransportRideSettings = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [settings, setSettings] = useState({});
+  const [goodsVehicles, setGoodsVehicles] = useState([]);
 
   const fetchData = async () => {
     try {
@@ -58,6 +59,31 @@ const TransportRideSettings = () => {
   useEffect(() => {
     fetchData();
   }, []);
+
+  // Goods vehicles (delivery / both) the admin can limit the advance to.
+  useEffect(() => {
+    api.get('/admin/types/vehicle-types/list')
+      .then((res) => {
+        const payload = res?.data?.data || res?.data || res || {};
+        const list = Array.isArray(payload?.results) ? payload.results : Array.isArray(payload) ? payload : [];
+        setGoodsVehicles(
+          list
+            .filter((v) => ['delivery', 'both'].includes(String(v.transport_type || '').trim().toLowerCase()))
+            .map((v) => ({ id: String(v._id || v.id || ''), name: v.name || v.vehicle_type || '' }))
+            .filter((v) => v.id && v.name),
+        );
+      })
+      .catch(() => {});
+  }, []);
+
+  const selectedAdvanceVehicles = String(settings.goods_advance_vehicle_type_ids || '')
+    .split(',').map((s) => s.trim()).filter(Boolean);
+
+  const toggleAdvanceVehicle = (id) => {
+    const set = new Set(selectedAdvanceVehicles);
+    if (set.has(id)) set.delete(id); else set.add(id);
+    handleChange('goods_advance_vehicle_type_ids', Array.from(set).join(','));
+  };
 
   const radiusError = validateRadius(settings);
   const customRadiusOn = String(settings.allow_driver_custom_search_radius ?? '0') === '1';
@@ -310,6 +336,50 @@ const TransportRideSettings = () => {
                          <option value="1">Refuse arrival steps (recommended)</option>
                          <option value="0">Allow them</option>
                       </select>
+                   </div>
+
+                   <InputField
+                      label="Goods Advance % (0 = no advance)"
+                      name="goods_advance_percent"
+                      value={settings.goods_advance_percent ?? '20'}
+                      onChange={handleChange}
+                      type="number"
+                   />
+
+                   <div className="space-y-1.5">
+                      <label className="text-sm font-medium text-gray-700 block ml-0.5">Allow Rider To Pay The Full Fare Up Front</label>
+                      <select
+                       value={settings.goods_advance_allow_full ?? 'true'}
+                       onChange={(e) => handleChange('goods_advance_allow_full', e.target.value)}
+                       className="w-full bg-white border border-gray-200 rounded-lg py-2.5 px-4 text-sm text-gray-900 focus:border-yellow-400 focus:ring-1 focus:ring-yellow-400 transition-all outline-none shadow-sm"
+                      >
+                         <option value="true">Yes</option>
+                         <option value="false">No</option>
+                      </select>
+                   </div>
+
+                   <div className="space-y-1.5">
+                      <label className="text-sm font-medium text-gray-700 block ml-0.5">Apply Advance To These Goods Vehicles</label>
+                      <p className="text-xs text-gray-400 ml-0.5">None selected = advance applies to all goods vehicles.</p>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                         {goodsVehicles.length === 0 ? (
+                            <span className="text-sm text-gray-400">No goods vehicles found</span>
+                         ) : (
+                            goodsVehicles.map((v) => {
+                               const on = selectedAdvanceVehicles.includes(v.id);
+                               return (
+                                  <button
+                                     key={v.id}
+                                     type="button"
+                                     onClick={() => toggleAdvanceVehicle(v.id)}
+                                     className={`px-3 py-1.5 rounded-lg border text-sm transition-all ${on ? 'bg-yellow-400 border-yellow-400 text-gray-900 font-medium' : 'bg-white border-gray-200 text-gray-600'}`}
+                                  >
+                                     {v.name}
+                                  </button>
+                               );
+                            })
+                         )}
+                      </div>
                    </div>
 
                    <div className="space-y-1.5">

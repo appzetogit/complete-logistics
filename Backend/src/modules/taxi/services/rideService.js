@@ -1231,6 +1231,7 @@ export const createRideRecord = async ({
     fare: effectiveStartingFare,
     waived: freeRide.covered || isSubscriptionCovered,
     requestedPercent: advancePercent,
+    vehicleTypeId: primaryVehicleTypeId,
   });
   const effectiveFreeRide = freeRide.covered
     ? {

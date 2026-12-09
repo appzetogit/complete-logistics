@@ -70,6 +70,8 @@ export const createDefaultBusinessSettings = () => ({
     driver_daily_cancel_limit: '3',
     // Goods (parcel) bookings need this % paid online before dispatch (0 = no advance).
     goods_advance_percent: '20',
+    // Goods vehicle type ids (comma-separated) the advance applies to. Empty = all goods vehicles.
+    goods_advance_vehicle_type_ids: '',
     // Where a refunded advance goes: refund_wallet | wallet (spendable balance) | source (original Razorpay payment).
     goods_advance_refund_to: 'refund_wallet',
     // Rider cancels after paying the advance: this % of the FARE is kept (never more than the advance) and the
