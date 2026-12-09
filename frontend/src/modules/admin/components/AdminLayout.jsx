@@ -1023,6 +1023,7 @@ const AdminLayout = () => {
               { label: 'General Settings', path: '/admin/settings/business/general', permission: 'settings.view' },
               // { label: 'Customization Settings', path: '/admin/settings/business/customization', permission: 'settings.view' }, // hidden
               { label: 'Transport Ride Settings', path: '/admin/settings/business/transport-ride', permission: 'settings.view' },
+              { label: 'Goods Advance Payment', path: '/admin/settings/business/goods-advance', permission: 'settings.view' },
               { label: 'Bid Ride Settings', path: '/admin/settings/business/bid-ride', permission: 'settings.view' },
             ],
           },

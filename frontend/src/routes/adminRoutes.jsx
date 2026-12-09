@@ -123,6 +123,7 @@ import {
   AdminTipSettings,
   AdminSupportSettings,
   AdminTransportRideSettings,
+  AdminGoodsAdvanceSettings,
   AdminTrips,
   AdminUserBulkUpload,
   AdminUserCreate,
@@ -400,6 +401,7 @@ const adminRoutes = (
       <Route path="settings/business/general" element={<AdminGeneralSettings />} />
       <Route path="settings/business/customization" element={<AdminCustomizationSettings />} />
       <Route path="settings/business/transport-ride" element={<AdminTransportRideSettings />} />
+      <Route path="settings/business/goods-advance" element={<AdminGoodsAdvanceSettings />} />
       <Route path="settings/business/bid-ride" element={<AdminBidRideSettings />} />
 
       <Route path="settings/app/wallet" element={<AdminWalletSettings />} />

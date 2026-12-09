@@ -236,6 +236,7 @@ export const AdminGlobalSettings = lazy(() => import('../modules/admin/pages/set
 export const AdminGeneralSettings = lazy(() => import('../modules/admin/pages/settings/GeneralSettings'));
 export const AdminCustomizationSettings = lazy(() => import('../modules/admin/pages/settings/CustomizationSettings'));
 export const AdminTransportRideSettings = lazy(() => import('../modules/admin/pages/settings/TransportRideSettings'));
+export const AdminGoodsAdvanceSettings = lazy(() => import('../modules/admin/pages/settings/GoodsAdvanceSettings'));
 export const AdminBidRideSettings = lazy(() => import('../modules/admin/pages/settings/BidRideSettings'));
 export const AdminWalletSettings = lazy(() => import('../modules/admin/pages/settings/WalletSettings'));
 export const AdminTipSettings = lazy(() => import('../modules/admin/pages/settings/TipSettings'));
