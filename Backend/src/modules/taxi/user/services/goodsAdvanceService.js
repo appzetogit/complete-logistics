@@ -90,10 +90,10 @@ export const getGoodsAdvanceConfig = async () => {
   };
 };
 
-// Advance applies when the admin's list is empty (all goods vehicles) or names this vehicle.
+// Advance applies only to the goods vehicles the admin selected. Empty list = no advance on any vehicle.
 export const isAdvanceEnabledForVehicle = (config, vehicleTypeId) => {
   const enabled = config?.vehicleTypeIds || [];
-  return enabled.length === 0 || enabled.includes(String(vehicleTypeId || ''));
+  return enabled.includes(String(vehicleTypeId || ''));
 };
 
 /**

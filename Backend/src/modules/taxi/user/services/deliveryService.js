@@ -323,7 +323,7 @@ export const quoteDeliveryFare = async ({
   };
 
   // Goods need an advance paid online before dispatch; the rest is paid at completion.
-  // The admin may limit the advance to selected goods vehicles (empty list = all).
+  // Advance applies only to the goods vehicles the admin selected (empty list = none).
   const advanceConfig = await getGoodsAdvanceConfig();
   const advanceEnabled = isAdvanceEnabledForVehicle(advanceConfig, String(vehicle._id));
   const advance = advanceEnabled

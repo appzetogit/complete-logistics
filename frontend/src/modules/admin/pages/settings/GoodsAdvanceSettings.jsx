@@ -84,6 +84,9 @@ const GoodsAdvanceSettings = () => {
     handleChange('goods_advance_vehicle_type_ids', Array.from(set).join(','));
   };
 
+  const appliedVehicles = goodsVehicles.filter((v) => selectedVehicles.includes(v.id));
+  const notAppliedVehicles = goodsVehicles.filter((v) => !selectedVehicles.includes(v.id));
+
   const handleUpdate = async () => {
     try {
       setSaving(true);
@@ -171,28 +174,62 @@ const GoodsAdvanceSettings = () => {
                 type="number"
               />
 
-              <div className="space-y-1.5 sm:col-span-2">
-                <label className="text-sm font-medium text-gray-700 block ml-0.5">Apply Advance To These Goods Vehicles</label>
-                <p className="text-xs text-gray-400 ml-0.5">None selected = advance applies to all goods vehicles.</p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {goodsVehicles.length === 0 ? (
-                    <span className="text-sm text-gray-400">No goods vehicles found</span>
-                  ) : (
-                    goodsVehicles.map((v) => {
-                      const on = selectedVehicles.includes(v.id);
-                      return (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => toggleVehicle(v.id)}
-                          className={`px-3 py-1.5 rounded-lg border text-sm transition-all ${on ? 'bg-yellow-400 border-yellow-400 text-gray-900 font-medium' : 'bg-white border-gray-200 text-gray-600'}`}
-                        >
-                          {v.name}
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
+              <div className="space-y-2 sm:col-span-2">
+                <label className="text-sm font-medium text-gray-700 block ml-0.5">Goods Vehicles — Advance Apply / Not Apply</label>
+                <p className="text-xs text-gray-400 ml-0.5">Click a vehicle to move it between the two boxes. If "Advance Applies" is empty, no goods booking takes an advance.</p>
+                {goodsVehicles.length === 0 ? (
+                  <span className="text-sm text-gray-400">No goods vehicles found</span>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                    {/* Advance applies */}
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
+                      <div className="flex items-center gap-2 mb-3">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                        <h4 className="text-xs font-bold text-emerald-700 uppercase tracking-tight">Advance Applies ({appliedVehicles.length})</h4>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {appliedVehicles.length === 0 ? (
+                          <span className="text-xs text-gray-400">None — advance is OFF for all goods bookings.</span>
+                        ) : (
+                          appliedVehicles.map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => toggleVehicle(v.id)}
+                              className="px-3 py-1.5 rounded-lg border border-emerald-400 bg-emerald-400 text-white text-sm font-medium transition-all"
+                            >
+                              {v.name} ✕
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    {/* No advance */}
+                    <div className="rounded-xl border border-gray-200 bg-gray-50/40 p-4">
+                      <div className="flex items-center gap-2 mb-3">
+                        <span className="w-2 h-2 rounded-full bg-gray-400"></span>
+                        <h4 className="text-xs font-bold text-gray-600 uppercase tracking-tight">No Advance ({notAppliedVehicles.length})</h4>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {notAppliedVehicles.length === 0 ? (
+                          <span className="text-xs text-gray-400">All goods vehicles take an advance.</span>
+                        ) : (
+                          notAppliedVehicles.map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => toggleVehicle(v.id)}
+                              className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 text-sm transition-all hover:border-emerald-300"
+                            >
+                              + {v.name}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
