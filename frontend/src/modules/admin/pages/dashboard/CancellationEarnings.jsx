@@ -221,32 +221,32 @@ const CancellationEarnings = () => {
           <SlidersHorizontal size={14} className="text-[#FFC400]" />
           <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#0B1220]">Filter Cancellations</h3>
         </div>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-6">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <DatePickerField label="From" value={pendingFilters.from} onChange={(v) => updatePendingFilter('from', v)} />
           <DatePickerField label="To" value={pendingFilters.to} onChange={(v) => updatePendingFilter('to', v)} />
-          <label className="space-y-1 block">
+          <label className="space-y-1 block min-w-0">
             <span className="text-[10px] font-semibold text-[#64748B] uppercase tracking-wider">Service</span>
-            <select value={pendingFilters.serviceType} onChange={(e) => updatePendingFilter('serviceType', e.target.value)} className="admin-input h-10">
+            <select value={pendingFilters.serviceType} onChange={(e) => updatePendingFilter('serviceType', e.target.value)} className="admin-input h-10 w-full">
               {SERVICE_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
           </label>
-          <label className="space-y-1 block">
+          <label className="space-y-1 block min-w-0">
             <span className="text-[10px] font-semibold text-[#64748B] uppercase tracking-wider">Goes To</span>
-            <select value={pendingFilters.goesTo} onChange={(e) => updatePendingFilter('goesTo', e.target.value)} className="admin-input h-10">
+            <select value={pendingFilters.goesTo} onChange={(e) => updatePendingFilter('goesTo', e.target.value)} className="admin-input h-10 w-full">
               {GOES_TO.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
           </label>
-          <label className="space-y-1 block">
+          <label className="space-y-1 block min-w-0">
             <span className="text-[10px] font-semibold text-[#64748B] uppercase tracking-wider">Search</span>
             <div className="relative">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input value={pendingFilters.search} onChange={(e) => updatePendingFilter('search', e.target.value)} placeholder="ID, rider, reason..." className="admin-input pl-9 h-10" />
+              <input value={pendingFilters.search} onChange={(e) => updatePendingFilter('search', e.target.value)} placeholder="ID, rider, reason..." className="admin-input pl-9 h-10 w-full" />
             </div>
           </label>
-          <div className="flex items-end gap-2">
-            <button onClick={applyFilters} className="admin-btn-primary h-10 flex-1 !bg-[#FFC400] !text-[#0B1220] font-bold text-xs">Apply</button>
-            <button onClick={clearFilters} disabled={!hasActiveFilters} className="admin-btn-secondary h-10 flex-1 text-xs font-semibold disabled:opacity-40">Clear</button>
-          </div>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <button onClick={applyFilters} className="admin-btn-primary h-10 px-6 !bg-[#FFC400] !text-[#0B1220] font-bold text-xs">Apply</button>
+          <button onClick={clearFilters} disabled={!hasActiveFilters} className="admin-btn-secondary h-10 px-6 text-xs font-semibold disabled:opacity-40">Clear</button>
         </div>
       </div>
 
