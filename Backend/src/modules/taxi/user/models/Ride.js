@@ -583,6 +583,8 @@ const rideSchema = new mongoose.Schema(
       // How the advance was settled: kept + refunded = amount. Rows settled before this existed have both at 0.
       keptAmount: { type: Number, default: 0, min: 0 },
       refundedAmount: { type: Number, default: 0, min: 0 },
+      // Where the kept part went on a rider cancel: 'admin' | 'driver' (empty on rows settled before this field).
+      keptTo: { type: String, default: '' },
       paidAt: { type: Date, default: null },
       refundedAt: { type: Date, default: null },
       forfeitedAt: { type: Date, default: null },

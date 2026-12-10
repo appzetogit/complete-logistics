@@ -44,6 +44,7 @@ import {
   AdminDriverSubscriptions,
   AdminDriverWallet,
   AdminEarnings,
+  AdminCancellationEarnings,
   AdminEmployeeCreate,
   AdminEmployeeDetails,
   AdminEmployeeList,
@@ -204,6 +205,7 @@ const adminRoutes = (
       <Route index element={<Navigate to="/admin/dashboard" />} />
       <Route path="dashboard" element={<AdminDashboard />} />
       <Route path="earnings" element={<AdminEarnings />} />
+      <Route path="earnings/cancellations" element={<AdminCancellationEarnings />} />
       <Route path="chat" element={<AdminChat />} />
       <Route path="trips" element={<AdminTrips />} />
       <Route path="deliveries" element={<AdminDeliveries />} />

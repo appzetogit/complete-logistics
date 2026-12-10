@@ -9232,6 +9232,128 @@ export const getAdminEarnings = async (query = {}) => {
   };
 };
 
+const getRideCancelledDate = (ride) =>
+  formatAdminEarningDate(ride.cancellation?.at || ride.goodsAdvance?.forfeitedAt || ride.updatedAt || ride.createdAt);
+
+// What the platform/driver kept from one cancelled ride, and where it went. null = nothing kept.
+const resolveCancellationShare = (ride) => {
+  const serviceType = String(ride.serviceType || '').toLowerCase();
+
+  // Parcel: rider cancelled a paid advance; keptAmount is the kept share (admin or driver).
+  if (serviceType === 'parcel' && ride.goodsAdvance?.status === 'forfeited') {
+    const amount = Number(ride.goodsAdvance.keptAmount || 0);
+    if (amount <= 0) return null;
+    const keptTo = String(ride.goodsAdvance.keptTo || '').toLowerCase();
+    // Old rows (no keptTo): went to driver only if one was assigned and the rule routed the fee to the driver.
+    const toDriver = keptTo
+      ? keptTo === 'driver'
+      : Boolean(ride.driverId) && String(ride.cancellation?.feeGoesTo || '').toLowerCase() === 'driver';
+    return { amount, goesTo: toDriver ? 'driver' : 'admin', kind: 'parcel_advance', estimated: !keptTo };
+  }
+
+  // Taxi/other: a charged rider cancellation fee. feeGoesTo defaults to admin.
+  const fee = Number(ride.cancellation?.fee || 0);
+  if (ride.cancellation?.feeCharged && fee > 0) {
+    const toDriver = String(ride.cancellation.feeGoesTo || '').toLowerCase() === 'driver';
+    return { amount: fee, goesTo: toDriver ? 'driver' : 'admin', kind: 'cancellation_fee', estimated: false };
+  }
+
+  return null;
+};
+
+export const getCancellationEarnings = async (query = {}) => {
+  const { from, to, serviceType, goesTo, search, page = 1, limit = 10 } = query;
+
+  const startDate = from ? new Date(from) : null;
+  const endDate = to ? new Date(to) : null;
+  if (startDate && Number.isNaN(startDate.getTime())) throw new ApiError(400, 'Invalid from date');
+  if (endDate && Number.isNaN(endDate.getTime())) throw new ApiError(400, 'Invalid to date');
+  if (endDate) endDate.setHours(23, 59, 59, 999);
+
+  const rides = await Ride.find({
+    status: RIDE_STATUS.CANCELLED,
+    $or: [
+      { 'cancellation.feeCharged': true },
+      { 'goodsAdvance.status': 'forfeited', 'goodsAdvance.keptAmount': { $gt: 0 } },
+    ],
+  })
+    .sort({ 'cancellation.at': -1, updatedAt: -1, createdAt: -1 })
+    .populate('userId', 'name phone')
+    .populate({ path: 'driverId', select: 'name phone' })
+    .populate('vehicleTypeId', 'name type_name transport_type')
+    .lean();
+
+  const serviceTypeFilter = normalizeAdminEarningOption(serviceType).toLowerCase();
+  const goesToFilter = normalizeAdminEarningOption(goesTo).toLowerCase();
+  const searchFilter = normalizeAdminEarningOption(search).toLowerCase();
+
+  let rows = rides
+    .map((ride) => {
+      const share = resolveCancellationShare(ride);
+      if (!share) return null;
+
+      const cancelledDate = getRideCancelledDate(ride);
+      if (startDate && (!cancelledDate || cancelledDate < startDate)) return null;
+      if (endDate && (!cancelledDate || cancelledDate > endDate)) return null;
+
+      const vehicleDoc = ride.vehicleTypeId || {};
+      return {
+        id: String(ride._id),
+        requestId: `REQ_${String(ride._id).slice(-12).toUpperCase()}`,
+        cancelledAt: cancelledDate,
+        userName: ride.userId?.name || 'Unknown Rider',
+        userPhone: ride.userId?.phone || '',
+        driverName: ride.driverId?.name || 'Unassigned',
+        serviceType: ride.serviceType || 'ride',
+        vehicleName: vehicleDoc?.name || vehicleDoc?.type_name || 'Vehicle',
+        cancelledBy: ride.cancellation?.by || '',
+        reason: ride.cancellation?.reason || '',
+        amount: Number(share.amount.toFixed(2)),
+        goesTo: share.goesTo,
+        kind: share.kind,
+        estimated: share.estimated,
+        refundedToRider: Number(Number(ride.goodsAdvance?.refundedAmount || 0).toFixed(2)),
+      };
+    })
+    .filter(Boolean);
+
+  if (serviceTypeFilter) rows = rows.filter((r) => String(r.serviceType).toLowerCase() === serviceTypeFilter);
+  if (goesToFilter) rows = rows.filter((r) => r.goesTo === goesToFilter);
+  if (searchFilter) {
+    rows = rows.filter((r) =>
+      [r.requestId, r.userName, r.userPhone, r.driverName, r.serviceType, r.reason].some((v) =>
+        String(v || '').toLowerCase().includes(searchFilter),
+      ),
+    );
+  }
+
+  const totals = rows.reduce(
+    (acc, row) => {
+      acc.count += 1;
+      if (row.goesTo === 'admin') {
+        acc.totalAdminEarnings += row.amount;
+        if (String(row.serviceType).toLowerCase() === 'parcel') acc.adminFromParcel += row.amount;
+        else acc.adminFromTaxi += row.amount;
+      } else {
+        acc.totalDriverShare += row.amount;
+      }
+      acc.totalRefundedToRiders += row.refundedToRider;
+      return acc;
+    },
+    { count: 0, totalAdminEarnings: 0, totalDriverShare: 0, adminFromTaxi: 0, adminFromParcel: 0, totalRefundedToRiders: 0 },
+  );
+
+  const summary = Object.fromEntries(
+    Object.entries(totals).map(([k, v]) => [k, Number(v.toFixed(2))]),
+  );
+
+  return {
+    summary,
+    filters: { from: from || '', to: to || '', serviceType: serviceTypeFilter, goesTo: goesToFilter, search: searchFilter },
+    ...buildPaginator(rows, Number(page) || 1, Number(limit) || 10),
+  };
+};
+
 export const getDashboardData = async () => {
   const cacheKey = dashboardCacheKey();
   const cachedDashboard = dashboardCache.get(cacheKey);

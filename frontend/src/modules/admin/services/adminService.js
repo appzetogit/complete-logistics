@@ -210,6 +210,7 @@ export const adminService = {
   getDashboardPage: () => api.get('/admin/dashboard/page'),
   getDashboardData: () => api.get('/admin/dashboard/data'),
   getAdminEarnings: (params = {}) => api.get('/admin/dashboard/admin-earnings', { params }),
+  getCancellationEarnings: (params = {}) => api.get('/admin/dashboard/cancellation-earnings', { params }),
   getSettlementSummary: (period = 'all') => api.get('/admin/dashboard/settlement-summary', { params: { period } }),
   getTodayEarnings: () => api.get('/admin/dashboard/today-earnings'),
   getOverallEarnings: () => api.get('/admin/dashboard/overall-earnings'),

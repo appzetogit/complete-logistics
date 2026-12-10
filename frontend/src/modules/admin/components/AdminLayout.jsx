@@ -838,6 +838,7 @@ const AdminLayout = () => {
           },
           { icon: Home, label: 'Dashboard', path: '/admin/dashboard', permission: 'dashboard.view' },
           { icon: IndianRupee, label: 'Admin Earnings', path: '/admin/earnings', permission: 'earnings.view' },
+          { icon: IndianRupee, label: 'Cancellation Earnings', path: '/admin/earnings/cancellations', permission: 'earnings.view' },
           { icon: MessageCircle, label: 'Chat', path: '/admin/chat', permission: 'chat.view' },
           {
             icon: TrendingUp,

@@ -882,6 +882,8 @@ export const forfeitGoodsAdvance = async ({ rideId, creditDriver = false, deps =
       'goodsAdvance.forfeitedAt': settledAt,
       'goodsAdvance.keptAmount': keptAmount,
       'goodsAdvance.refundedAmount': refundAmount,
+      // ponytail: records intended destination; a rare driver-credit exception below logs + keeps on platform without correcting this.
+      'goodsAdvance.keptTo': creditDriver ? 'driver' : 'admin',
       ...(refundAmount > 0
         ? { 'goodsAdvance.refundedAt': settledAt, 'goodsAdvance.refundDestination': destination }
         : {}),

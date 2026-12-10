@@ -85,6 +85,7 @@ import {
   getAdminBusBookingCalendar,
   getAdminBusBookings,
   getAdminEarnings,
+  getCancellationEarnings,
   getSettlementSummary,
   getAirports,
   getPendingBusDriverSignups,
@@ -504,6 +505,7 @@ adminRouter.get('/admin/referral/transactions', listReferralTransactions);
 adminRouter.get('/admin/dashboard/data', getDashboardData);
 
 adminRouter.get('/admin/dashboard/admin-earnings', getAdminEarnings);
+adminRouter.get('/admin/dashboard/cancellation-earnings', getCancellationEarnings);
 adminRouter.get('/admin/dashboard/settlement-summary', getSettlementSummary);
 adminRouter.get('/admin/dashboard/overall-earnings', getOverallEarnings);
 adminRouter.get('/admin/dashboard/today-earnings', getTodayEarnings);

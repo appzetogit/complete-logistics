@@ -813,6 +813,9 @@ export const getOverallEarnings = asyncHandler(async (_req, res) =>
 export const getAdminEarnings = asyncHandler(async (req, res) =>
   ok(res, await adminService.getAdminEarnings(req.query)),
 );
+export const getCancellationEarnings = asyncHandler(async (req, res) =>
+  ok(res, await adminService.getCancellationEarnings(req.query)),
+);
 export const getSettlementSummary = asyncHandler(async (req, res) =>
   ok(res, await adminService.getSettlementSummary({ period: String(req.query.period || 'all') })),
 );
