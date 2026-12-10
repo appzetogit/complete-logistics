@@ -41,6 +41,7 @@ import {
   Star,
   Trash2,
   TrendingUp,
+  Menu,
   UserCog,
   Users,
   Wallet,
@@ -635,8 +636,12 @@ const AdminLayout = () => {
   const { settings } = useSettings();
   const adminThemeColor = normalizeHexColor(settings.customization?.admin_theme_color, '#405189');
   const sidebarTextColor = normalizeHexColor(settings.customization?.sidebar_text_color, '#475569');
-  const [isSidebarOpen] = useState(true);
+  const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [isCollapsed, setCollapsed] = useState(false);
+  // Mobile drawer: close it after navigating so a menu tap doesn't leave it covering the page.
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [location.pathname]);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
@@ -1521,8 +1526,16 @@ const AdminLayout = () => {
       </AnimatePresence>
 
       <div className="flex h-screen overflow-hidden bg-[#F8F9FA] font-sans text-gray-900">
+      {/* Mobile drawer backdrop (below lg only) */}
+      {isSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
       <aside
-        className={`relative z-50 flex h-screen flex-col overflow-hidden transition-all bg-[#fffbeb] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] ${isCollapsed ? 'w-20' : 'w-72'
+        className={`fixed inset-y-0 left-0 z-50 flex h-screen flex-col overflow-hidden transition-all bg-[#fffbeb] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] lg:relative lg:inset-auto ${isCollapsed ? 'w-20' : 'w-72'
           } ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         <div className="flex h-full flex-col">
@@ -1610,13 +1623,21 @@ const AdminLayout = () => {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f0f4f8]">
-        <header className="sticky top-0 z-40 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-6 shadow-sm">
+        <header className="sticky top-0 z-40 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 shadow-sm lg:px-6">
           <div className="flex flex-1 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 lg:hidden"
+              aria-label="Open menu"
+            >
+              <Menu size={18} />
+            </button>
             <div className="h-4 w-1 rounded-full bg-slate-900" />
             <h2 className="admin-header-title text-slate-900">{pageTitle}</h2>
           </div>
 
-          <div className="flex flex-1 justify-center">
+          <div className="hidden flex-1 justify-center md:flex">
             <button
               type="button"
               onClick={() => setIsSearchOpen((current) => !current)}
