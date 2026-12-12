@@ -46,6 +46,7 @@ const normalizeRow = (row = {}) => ({
   userName: row.userName || row.user_name || row.customer_name || row.user?.name || '--',
   driverName: row.driverName || row.driver_name || row.driver?.name || '--',
   transportType: row.transportType || row.transport_type || row.service_type || row.module || '--',
+  vehicleCategory: String(row.vehicleCategory || row.transportType || row.transport_type || '').toLowerCase(),
   tripStatus: String(row.tripStatus || row.trip_status || row.status || '').toUpperCase(),
   paymentOption: String(row.paymentOption || row.payment_option || row.payment_method || 'CASH').toUpperCase(),
   acceptSelfieUrl: row.acceptSelfieUrl || row.accept_selfie_url || '',
@@ -345,7 +346,7 @@ const Trips = () => {
   // Frontend Filtering
   const filteredRows = useMemo(() => {
     return rows.filter(row => {
-      if (activeFilters.transportType && row.transportType.toLowerCase() !== activeFilters.transportType.toLowerCase()) return false;
+      if (activeFilters.transportType && row.vehicleCategory !== activeFilters.transportType.toLowerCase()) return false;
       if (activeFilters.paymentOption && row.paymentOption.toLowerCase() !== activeFilters.paymentOption.toLowerCase()) return false;
       if (activeFilters.driverAssigned === 'assigned' && row.driverName === '--') return false;
       if (activeFilters.driverAssigned === 'unassigned' && row.driverName !== '--') return false;
@@ -498,10 +499,10 @@ const Trips = () => {
                     className="w-full h-8 border border-gray-200 rounded-md bg-gray-50 px-2 text-xs outline-none focus:border-yellow-400"
                   >
                     <option value="">All Types</option>
-                    <option value="taxi">Taxi</option>
+                    <option value="bike">Bike / Scooty</option>
                     <option value="auto">Auto</option>
-                    <option value="bike">Bike</option>
-                    <option value="bus">Bus</option>
+                    <option value="car">Car</option>
+                    <option value="truck">Truck</option>
                   </select>
                 </div>
                 

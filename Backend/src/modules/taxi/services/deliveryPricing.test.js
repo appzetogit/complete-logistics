@@ -99,9 +99,8 @@ test("another zone's rule is never used (the All Zones fallback requires no zone
   assert.equal(await findDeliverySetPrice({ vehicleTypeId: 'v1', zone: null, deps: { SetPrice: otherZone } }), null);
 });
 
-test("only DELIVERY rules count: 'both' and 'taxi' rows, other vehicles, inactive and package rows are ignored", async () => {
+test("only DELIVERY/BOTH rules count: 'taxi' rows, other vehicles, inactive and package rows are ignored", async () => {
   const noise = makeSetPriceModel([
-    row({ transport_type: 'both' }),
     row({ transport_type: 'taxi' }),
     row({ vehicle_type: 'other-vehicle' }),
     row({ active: 0 }),
@@ -110,6 +109,29 @@ test("only DELIVERY rules count: 'both' and 'taxi' rows, other vehicles, inactiv
   ]);
   assert.equal(await findDeliverySetPrice({ vehicleTypeId: 'v1', zone: ZONE, deps: { SetPrice: noise } }), null);
   assert.equal(await findDeliverySetPrice({ vehicleTypeId: null, zone: ZONE, deps: { SetPrice: noise } }), null);
+});
+
+test("a 'both' row prices delivery when there is no 'delivery' row", async () => {
+  const SetPrice = makeSetPriceModel([row({ _id: 'b1', transport_type: 'both' })]);
+  assert.equal((await findDeliverySetPrice({ vehicleTypeId: 'v1', zone: ZONE, deps: { SetPrice } }))._id, 'b1');
+});
+
+test("a 'delivery' row beats a 'both' row, even when the 'both' row is more specific", async () => {
+  const SetPrice = makeSetPriceModel([
+    row({ _id: 'bZone', transport_type: 'both', zone_id: 'zoneA' }),
+    row({ _id: 'dAll', transport_type: 'delivery' }),
+  ]);
+  assert.equal((await findDeliverySetPrice({ vehicleTypeId: 'v1', zone: ZONE, deps: { SetPrice } }))._id, 'dAll');
+});
+
+test("the catalog card uses a 'both' All Zones row only when there is no 'delivery' one", async () => {
+  const both = row({ _id: 'b1', transport_type: 'both', base_price: 70 });
+  const delivery = row({ _id: 'd1', transport_type: 'delivery', base_price: 100 });
+  const vehicles = [{ _id: 'v1', transport_type: 'both' }];
+  const onlyBoth = await overlayCatalogWithDeliverySetPrices(vehicles, { SetPrice: makeSetPriceModel([both]) });
+  assert.equal(onlyBoth[0].delivery_distance_pricing.base_price, 70);
+  const bothAndDelivery = await overlayCatalogWithDeliverySetPrices(vehicles, { SetPrice: makeSetPriceModel([both, delivery]) });
+  assert.equal(bothAndDelivery[0].delivery_distance_pricing.base_price, 100);
 });
 
 // ---- the resolver the quote and the booking share --------------------------------------
@@ -134,7 +156,7 @@ test('no delivery Set Price: not priced (the vehicle type values are never used)
   const result = await resolveDeliveryPricing({
     vehicle: VEHICLE,
     pickupCoords: [75.85, 22.71],
-    deps: { SetPrice: makeSetPriceModel([row({ transport_type: 'both' })]), findZone: async () => ZONE },
+    deps: { SetPrice: makeSetPriceModel([row({ transport_type: 'taxi' })]), findZone: async () => ZONE },
   });
 
   assert.equal(result.source, 'none');

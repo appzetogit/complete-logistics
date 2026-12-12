@@ -8,6 +8,7 @@ import {
 } from '../../driver/services/driverImageService.js';
 import { randomBytes, randomInt, createHash } from 'node:crypto';
 import { ApiError } from '../../../../utils/ApiError.js';
+import { genericVehicleTypeOf } from '../../../../utils/genericVehicleType.js';
 import { env } from '../../../../config/env.js';
 import { createDefaultAdminState } from '../data/defaultAdminState.js';
 import { normalizeVehicleDocumentIds } from './vehicleDocumentRules.js';
@@ -4826,7 +4827,111 @@ export const listNegativeBalanceDrivers = async ({ page = 1, limit = 50, search 
   };
 };
 
-export const listDriverWithdrawalSummaries = async ({ page = 1, limit = 50, search = '' }) => {
+const WITHDRAWAL_STATUS_FILTERS = ['pending', 'completed', 'cancelled', 'all'];
+
+// Count + amount per status over every driver withdrawal request (shown as cards on the admin list).
+const getDriverWithdrawalTotals = async () => {
+  const rows = await WithdrawalRequest.aggregate([
+    { $match: { driver_id: { $ne: null } } },
+    { $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: '$amount' } } },
+  ]);
+  const totals = {
+    pending: { count: 0, amount: 0 },
+    completed: { count: 0, amount: 0 },
+    cancelled: { count: 0, amount: 0 },
+  };
+  rows.forEach((row) => {
+    if (totals[row._id]) totals[row._id] = { count: Number(row.count || 0), amount: Number(row.amount || 0) };
+  });
+  return totals;
+};
+
+// Request-wise list for the Approved / Rejected / All tabs (the Pending tab keeps the per-driver grouping below).
+const listDriverWithdrawalRequestsByStatus = async ({ page = 1, limit = 50, search = '', status = 'all' }) => {
+  const safePage = Number(page) || 1;
+  const safeLimit = Number(limit) || 50;
+  const start = (safePage - 1) * safeLimit;
+  const term = String(search || '').trim();
+  const match = { driver_id: { $ne: null } };
+  if (status === 'completed' || status === 'cancelled') match.status = status;
+
+  if (term) {
+    const regex = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const found = await Driver.find({ deletedAt: null, $or: [{ name: regex }, { phone: regex }, { email: regex }] })
+      .select('_id')
+      .lean();
+    if (found.length === 0) {
+      return { results: [], paginator: { current_page: safePage, per_page: safeLimit, total: 0, last_page: 1 } };
+    }
+    match.driver_id = { $in: found.map((d) => d._id) };
+  }
+
+  const [requests, total] = await Promise.all([
+    WithdrawalRequest.find(match).sort({ createdAt: -1 }).skip(start).limit(safeLimit).lean(),
+    WithdrawalRequest.countDocuments(match),
+  ]);
+  const drivers = requests.length
+    ? await Driver.find({ _id: { $in: [...new Set(requests.map((r) => String(r.driver_id)))] } }).lean()
+    : [];
+  const byId = new Map(drivers.map((d) => [String(d._id), d]));
+
+  return {
+    results: requests.map((request) => {
+      const driver = byId.get(String(request.driver_id));
+      const snapshot = request.bank_details_snapshot || {};
+      return {
+        driver_id: request.driver_id,
+        request_id: request._id,
+        latest_request_id: request._id,
+        transaction_id: request.transactionId || '',
+        status: request.status,
+        amount: Number(request.amount || 0),
+        pending_amount: request.status === 'pending' ? Number(request.amount || 0) : 0,
+        pending_count: request.status === 'pending' ? 1 : 0,
+        last_request_at: request.createdAt,
+        processed_at: request.status === 'pending' ? null : request.updatedAt,
+        driver: driver
+          ? {
+            _id: driver._id,
+            name: driver.name || '',
+            mobile: driver.phone || '',
+            email: driver.email || '',
+            bankDetails: {
+              accountHolderName: snapshot.accountHolderName || driver.bankDetails?.accountHolderName || '',
+              upiId: snapshot.upiId || driver.bankDetails?.upiId || '',
+              qrCodeImage: snapshot.qrCodeImage || driver.bankDetails?.qrCodeImage || '',
+              accountNumber: snapshot.accountNumber || driver.bankDetails?.accountNumber || '',
+              ifsc: snapshot.ifsc || driver.bankDetails?.ifsc || '',
+              branchName: snapshot.branchName || driver.bankDetails?.branchName || '',
+              updatedAt: snapshot.updatedAt || driver.bankDetails?.updatedAt || null,
+            },
+          }
+          : null,
+      };
+    }),
+    paginator: {
+      current_page: safePage,
+      per_page: safeLimit,
+      total,
+      last_page: Math.max(1, Math.ceil(total / safeLimit)),
+    },
+  };
+};
+
+// ?status=pending (default, per-driver) | completed (approved) | cancelled (rejected) | all
+export const listDriverWithdrawalSummaries = async (query = {}) => {
+  const requested = String(query.status || 'pending').trim().toLowerCase();
+  const status = WITHDRAWAL_STATUS_FILTERS.includes(requested) ? requested : 'pending';
+  const [data, totals] = await Promise.all([
+    status === 'pending'
+      ? listPendingDriverWithdrawalSummaries(query)
+      : listDriverWithdrawalRequestsByStatus({ ...query, status }),
+    getDriverWithdrawalTotals(),
+  ]);
+  return { ...data, totals };
+};
+
+const listPendingDriverWithdrawalSummaries = async ({ page = 1, limit = 50, search = '' }) => {
   const safePage = Number(page) || 1;
   const safeLimit = Number(limit) || 50;
   const start = (safePage - 1) * safeLimit;
@@ -6583,6 +6688,17 @@ const formatRidePointLabel = (point, fallback = 'Unknown') => {
   return fallback;
 };
 
+// What the admin lists show for a ride's vehicle: the vehicle type NAME saved on the ride at booking ("Scooty Direct"),
+// not the driver's current record (it can be stale or wrong). `category` is the coarse class the Trips filter uses.
+const rideVehicleLabel = (ride, fallback) =>
+  ride.vehicleType || ride.vehicleIconType || ride.driverId?.vehicleType || fallback;
+
+const rideVehicleCategory = (ride) => {
+  const key = String(ride.vehicleIconType || ride.vehicleType || '').trim();
+  if (!key) return String(ride.driverId?.vehicleType || 'car').toLowerCase();
+  return /truck|tanker|jcb|pickup|tempo/i.test(key) ? 'truck' : genericVehicleTypeOf(key);
+};
+
 const toAdminRideRow = (ride) => {
   const requestCode = `REQ_${String(ride._id).slice(-12).toUpperCase()}`;
   const status = String(ride.status || '').toLowerCase();
@@ -6605,7 +6721,8 @@ const toAdminRideRow = (ride) => {
     date: ride.createdAt,
     userName: ride.userId?.name || 'Unknown User',
     driverName: ride.driverId?.name || 'Unassigned',
-    transportType: ride.driverId?.vehicleType || ride.vehicleIconType || 'Taxi',
+    transportType: rideVehicleLabel(ride, 'Taxi'),
+    vehicleCategory: rideVehicleCategory(ride),
     tripStatus,
     rideStatus: ride.status,
     liveStatus: ride.liveStatus,
@@ -6665,7 +6782,8 @@ const toAdminDeliveryRow = (ride) => {
     date: ride.createdAt,
     userName: ride.userId?.name || parcel.senderName || 'Unknown User',
     driverName: ride.driverId?.name || 'Unassigned',
-    transportType: ride.driverId?.vehicleType || ride.vehicleIconType || 'Parcel',
+    transportType: rideVehicleLabel(ride, 'Parcel'),
+    vehicleCategory: rideVehicleCategory(ride),
     tripStatus,
     rideStatus: ride.status,
     liveStatus: ride.liveStatus,

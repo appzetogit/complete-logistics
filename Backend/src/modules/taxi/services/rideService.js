@@ -1035,7 +1035,7 @@ export const createRideRecord = async ({
     throw new ApiError(400, 'fare must be a positive number or zero');
   }
 
-  const dispatchVehicleTypeIds = normalizeVehicleTypeIds(vehicleTypeIds, vehicleTypeId);
+  let dispatchVehicleTypeIds = normalizeVehicleTypeIds(vehicleTypeIds, vehicleTypeId);
 
   if (dispatchVehicleTypeIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) {
     throw new ApiError(400, 'vehicleTypeId is invalid');
@@ -1043,8 +1043,16 @@ export const createRideRecord = async ({
 
   const primaryVehicleTypeId = dispatchVehicleTypeIds[0] || null;
   const primaryVehicle = primaryVehicleTypeId
-    ? await Vehicle.findById(primaryVehicleTypeId).select('icon_types name icon map_icon image dispatch_type admin_commission_type_from_driver admin_commission_from_driver admin_commission_type_for_owner admin_commission_for_owner').lean()
+    ? await Vehicle.findById(primaryVehicleTypeId).select('supported_other_vehicle_types icon_types name icon map_icon image dispatch_type admin_commission_type_from_driver admin_commission_from_driver admin_commission_type_for_owner admin_commission_for_owner').lean()
     : null;
+  // A vehicle can list other vehicle types whose drivers may also serve its rides (e.g. a 'both'
+  // scooty duplicated as taxi + parcel). Fare/commission stay on the primary vehicle; only the
+  // driver-eligibility list widens, and only to active vehicles.
+  const supportedVehicleTypeIds = (primaryVehicle?.supported_other_vehicle_types || []).map(String);
+  if (supportedVehicleTypeIds.length) {
+    const activeSupported = await Vehicle.find({ _id: { $in: supportedVehicleTypeIds }, status: 1 }).select('_id').lean();
+    dispatchVehicleTypeIds = [...new Set([...dispatchVehicleTypeIds, ...activeSupported.map((v) => String(v._id))])];
+  }
   // Take the first value that is a reference rather than the image itself. A
   // data: URL here lands in this ride and in the delivery synced from it, so a
   // single 3 MB vehicle icon would be re-stored on every booking.

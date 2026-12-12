@@ -5,7 +5,8 @@ import { findZoneByPickup } from './matchingService.js';
 // ONLY SetPrice ("Pricing > Set Price"). A rule applies when it is active, belongs to this vehicle type, is saved
 // for DELIVERY pricing (transport_type 'delivery') and matches the pickup, most specific first:
 //   pickup zone  ->  pickup service location  ->  "All Zones" (no zone).
-// Rules saved as 'both' / 'taxi' are never used: on a "Both" vehicle a single row is shared with taxi rides.
+// A 'both' row ("same price for Taxi and Delivery") is the fallback: every 'delivery' row, in the order above, is
+// tried first, and only when none exists do the 'both' rows get the same pass. 'taxi' rows are never used.
 // With no delivery rule the vehicle is NOT PRICED: the quote says so and a booking is refused. The old prices on
 // the Vehicle Type page are never used (scripts/migrateDeliveryPricingToSetPrice.js copies them into Set Price).
 //
@@ -77,20 +78,22 @@ export const findDeliverySetPrice = async ({ vehicleTypeId, zone = null, deps = 
     return null;
   }
 
-  for (const scope of buildScopeFilters(zone)) {
-    const rule = await SetPriceModel.findOne({
-      vehicle_type: vehicleTypeId,
-      active: 1,
-      status: 'active',
-      pricing_scope: { $ne: 'package' },
-      transport_type: 'delivery',
-      ...scope,
-    })
-      .sort({ updatedAt: -1, createdAt: -1 })
-      .lean();
+  for (const transportType of ['delivery', 'both']) {
+    for (const scope of buildScopeFilters(zone)) {
+      const rule = await SetPriceModel.findOne({
+        vehicle_type: vehicleTypeId,
+        active: 1,
+        status: 'active',
+        pricing_scope: { $ne: 'package' },
+        transport_type: transportType,
+        ...scope,
+      })
+        .sort({ updatedAt: -1, createdAt: -1 })
+        .lean();
 
-    if (rule) {
-      return rule;
+      if (rule) {
+        return rule;
+      }
     }
   }
 
@@ -152,18 +155,21 @@ export const overlayCatalogWithDeliverySetPrices = async (vehicles = [], deps = 
     active: 1,
     status: 'active',
     pricing_scope: { $ne: 'package' },
-    transport_type: 'delivery',
+    transport_type: { $in: ['delivery', 'both'] },
     zone_id: null,
     service_location_id: null,
   })
     .sort({ updatedAt: -1, createdAt: -1 })
     .lean();
 
+  // A 'delivery' row wins over a 'both' row for the same vehicle; newest first within each.
   const newestByVehicle = new Map();
-  for (const row of rows) {
-    const key = String(row.vehicle_type);
-    if (!newestByVehicle.has(key)) {
-      newestByVehicle.set(key, row);
+  for (const transportType of ['delivery', 'both']) {
+    for (const row of rows) {
+      const key = String(row.vehicle_type);
+      if (row.transport_type === transportType && !newestByVehicle.has(key)) {
+        newestByVehicle.set(key, row);
+      }
     }
   }
 
