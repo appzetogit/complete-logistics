@@ -451,8 +451,8 @@ const SetPrices = ({ mode }) => {
     if (!formData.vehicle_type) { alert("Vehicle Type is required."); return; }
     if (!effectiveTransportType) { alert('Choose what this price is for: Taxi rides, Delivery (goods) or Both.'); return; }
     if (normalizePaymentTypes(formData.payment_type).length === 0) { alert("At least one payment type is required."); return; }
-    if (isDeliveryPricing && !(Number(formData.base_price) > 0) && !(Number(formData.price_per_distance) > 0)) {
-      alert('Enter a Base Price or a Price / Distance. A delivery price with no charges leaves goods bookings unpriced.');
+    if ((isDeliveryPricing || effectiveTransportType === 'both') && !(Number(formData.base_price) > 0) && !(Number(formData.price_per_distance) > 0)) {
+      alert('Enter a Base Price or a Price / Distance. A delivery or shared price with no charges leaves goods bookings unpriced.');
       return;
     }
     
@@ -945,12 +945,12 @@ const SetPrices = ({ mode }) => {
                                   <option value="">Select what this price is for</option>
                                   <option value="taxi">Taxi rides</option>
                                   <option value="delivery">Delivery (goods)</option>
-                                  <option value="both">Both (shared row, used for taxi only)</option>
+                                  <option value="both">Both (same price for Taxi and Delivery)</option>
                                </select>
                                <ChevronDown size={14} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                             </div>
                             <p className="mt-2 text-[11px] font-medium text-slate-400">
-                              This vehicle does both taxi and goods. Goods fares only use a <span className="font-black text-slate-600">Delivery</span> price, so create one for Delivery as well as for Taxi.
+                              This vehicle does both taxi and goods. Pick <span className="font-black text-slate-600">Both</span> to use one price for Taxi and Delivery (delivery uses only Base Price, Base Distance, Price / Distance and Service Tax), or create separate Taxi and Delivery prices. A separate Taxi/Delivery price always wins over Both.
                             </p>
                           </div>
                         ) : (

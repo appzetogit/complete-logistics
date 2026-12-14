@@ -12,6 +12,19 @@ const formatDateTime = (value) => {
   return date.toLocaleString('en-IN');
 };
 
+const STATUS_TABS = [
+  { key: 'pending', label: 'Pending' },
+  { key: 'completed', label: 'Approved' },
+  { key: 'cancelled', label: 'Rejected' },
+  { key: 'all', label: 'All' },
+];
+
+const STATUS_BADGE = {
+  pending: { label: 'Requested', className: 'bg-yellow-100 text-yellow-800' },
+  completed: { label: 'Approved', className: 'bg-emerald-100 text-emerald-700' },
+  cancelled: { label: 'Rejected', className: 'bg-rose-100 text-rose-700' },
+};
+
 const WithdrawalRequestDrivers = () => {
   const tableRef = useRef(null);
   const navigate = useNavigate();
@@ -21,11 +34,14 @@ const WithdrawalRequestDrivers = () => {
   const [rows, setRows] = useState([]);
   const [paginator, setPaginator] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState('pending');
+  const [totals, setTotals] = useState(null);
 
   const fetchRows = async ({
     nextPage = page,
     nextLimit = itemsPerPage,
     nextSearch = searchTerm,
+    nextStatus = status,
   } = {}) => {
     setLoading(true);
     try {
@@ -33,6 +49,7 @@ const WithdrawalRequestDrivers = () => {
       const params = new URLSearchParams({
         page: String(nextPage),
         limit: String(nextLimit),
+        status: nextStatus,
       });
       if (String(nextSearch || '').trim()) {
         params.set('search', String(nextSearch).trim());
@@ -44,6 +61,7 @@ const WithdrawalRequestDrivers = () => {
       if (res.ok && data.success) {
         setRows(data.data?.results || []);
         setPaginator(data.data?.paginator || null);
+        setTotals(data.data?.totals || null);
       }
     } finally {
       setLoading(false);
@@ -53,7 +71,7 @@ const WithdrawalRequestDrivers = () => {
   useEffect(() => {
     fetchRows({ nextPage: 1, nextLimit: itemsPerPage, nextSearch: searchTerm });
     setPage(1);
-  }, [itemsPerPage]);
+  }, [itemsPerPage, status]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -87,6 +105,37 @@ const WithdrawalRequestDrivers = () => {
           <h1 className="text-xl text-gray-900 font-bold">Withdrawal Request Drivers</h1>
           <ExportButton filename="driver_withdrawal_requests" tableRef={tableRef} />
         </div>
+      </div>
+
+      {totals ? (
+        <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {[
+            { key: 'pending', label: 'Pending', tone: 'text-yellow-700' },
+            { key: 'completed', label: 'Approved (paid)', tone: 'text-emerald-700' },
+            { key: 'cancelled', label: 'Rejected', tone: 'text-rose-700' },
+          ].map((card) => (
+            <div key={card.key} className="rounded-xl border border-gray-200 bg-white p-4">
+              <p className="text-xs font-semibold text-gray-500">{card.label}</p>
+              <p className={`mt-1 text-xl font-black ${card.tone}`}>Rs {Number(totals[card.key]?.amount || 0).toFixed(2)}</p>
+              <p className="text-xs text-gray-400">{totals[card.key]?.count || 0} requests</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="mb-4 flex flex-wrap gap-2">
+        {STATUS_TABS.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => { setStatus(tab.key); setPage(1); }}
+            className={`rounded-lg border px-4 py-2 text-sm font-semibold transition-colors ${
+              status === tab.key ? 'border-yellow-400 bg-yellow-400 text-black' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       <div className="bg-white rounded-xl border border-gray-200">
@@ -128,7 +177,7 @@ const WithdrawalRequestDrivers = () => {
                 <th className="px-6 py-4">Driver Code</th>
                 <th className="px-6 py-4">Mobile Number</th>
                 <th className="px-6 py-4">Payout</th>
-                <th className="px-6 py-4">Requested Amount</th>
+                <th className="px-6 py-4">Amount</th>
                 <th className="px-6 py-4">Status</th>
                 <th className="px-6 py-4 text-right">Action</th>
               </tr>
@@ -151,7 +200,7 @@ const WithdrawalRequestDrivers = () => {
                 </tr>
               ) : (
                 rows.map((item) => (
-                  <tr key={item.driver_id} className="hover:bg-gray-50 transition-colors">
+                  <tr key={item.request_id || item.driver_id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-6 py-4 text-sm text-gray-600">
                       {formatDateTime(item.last_request_at)}
                     </td>
@@ -185,12 +234,20 @@ const WithdrawalRequestDrivers = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-800">
-                      Rs {Number(item.pending_amount || 0).toFixed(2)}
+                      Rs {Number((item.request_id ? item.amount : item.pending_amount) || 0).toFixed(2)}
                     </td>
                     <td className="px-6 py-4 text-sm">
-                      <span className="inline-flex rounded-full px-3 py-1 text-xs font-semibold bg-yellow-100 text-yellow-800">
-                        Requested
-                      </span>
+                      {(() => {
+                        const badge = STATUS_BADGE[item.status || 'pending'] || STATUS_BADGE.pending;
+                        return (
+                          <span className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${badge.className}`}>
+                            {badge.label}
+                          </span>
+                        );
+                      })()}
+                      {item.processed_at ? (
+                        <div className="mt-1 text-[11px] text-gray-400">{formatDateTime(item.processed_at)}</div>
+                      ) : null}
                     </td>
                     <td className="px-6 py-4 text-right">
                       <button

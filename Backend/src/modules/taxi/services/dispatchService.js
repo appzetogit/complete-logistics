@@ -1197,12 +1197,16 @@ export const markDriverRejectedFromDispatch = async (rideId, driverId) => {
 // unmatched ride, park it: keep it SEARCHING + unassigned so any eligible driver can accept it
 // from their "Available Rides" list until openPoolExpiresAt. Immediate non-bidding rides only.
 // Returns true if the ride was moved (caller then skips the cancel path).
-const moveRideToOpenPool = async (rideId, settings) => {
+// Park a ride in the open "Available Rides" pool. Called at booking (closeOffers:false — the alert
+// waves keep running in parallel) and as the wave-end fallback. Idempotent: `isOpenPool:{$ne:true}`
+// means a ride already pooled (e.g. entered at booking) is not re-stamped, so its ride-live window
+// is never reset. durationMs lets the caller pass the clamped ride-live window; else settings.
+const moveRideToOpenPool = async (rideId, settings, { durationMs = null, closeOffers = true } = {}) => {
   const durationMin = Number(settings?.open_pool_duration_minutes) > 0
     ? Number(settings.open_pool_duration_minutes)
     : 30;
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + durationMin * 60_000);
+  const expiresAt = new Date(now.getTime() + (durationMs ?? durationMin * 60_000));
 
   const ride = await Ride.findOneAndUpdate(
     {
@@ -1211,6 +1215,7 @@ const moveRideToOpenPool = async (rideId, settings) => {
       driverId: null,
       scheduledAt: null,
       bookingMode: { $ne: 'bidding' },
+      isOpenPool: { $ne: true },
     },
     {
       isOpenPool: true,
@@ -1224,9 +1229,11 @@ const moveRideToOpenPool = async (rideId, settings) => {
     return false;
   }
 
-  const dispatchState = getDispatchState(rideId);
-  // Stop offering to the drivers already notified; the ride stays discoverable in the pool.
-  closeOfferForDrivers(ride._id, offeredDriverIdsFor(ride, dispatchState), { reason: 'open-pool' });
+  if (closeOffers) {
+    const dispatchState = getDispatchState(rideId);
+    // Stop offering to the drivers already notified; the ride stays discoverable in the pool.
+    closeOfferForDrivers(ride._id, offeredDriverIdsFor(ride, dispatchState), { reason: 'open-pool' });
+  }
 
   // Keep the rider in "searching" — do NOT send rideCancelled (that happens only at expiry).
   emitToRoom(getUserRoom(ride.userId), 'rideSearchUpdate', {
@@ -1240,9 +1247,12 @@ const moveRideToOpenPool = async (rideId, settings) => {
 };
 
 const closeRideAsUnmatched = async (rideId) => {
-  // When the admin has the open pool on, an unmatched immediate ride is parked (not cancelled).
+  // Open pool on: the ride stays live in the Available Rides list (it was parked at booking, running
+  // in parallel with the alert waves). Never cancel here — expireOpenPoolRides cancels it at the
+  // ride-live window end. moveRideToOpenPool is idempotent, so this only parks a ride not yet pooled.
   const settings = await getTransportRideSettings().catch(() => ({}));
-  if (String(settings?.open_pool_enabled) === '1' && await moveRideToOpenPool(rideId, settings)) {
+  if (String(settings?.open_pool_enabled) === '1') {
+    await moveRideToOpenPool(rideId, settings).catch(() => null);
     return;
   }
 
@@ -2035,6 +2045,17 @@ export const startDispatchFlow = async (ride, { forceRestart = false } = {}) => 
 
     scheduledDispatchTimers.set(rideId, timer);
     return;
+  }
+
+  const dispatchConfig = await resolveTransportDispatchConfig();
+  if (dispatchConfig.openPoolEnabled) {
+    // Park the ride in the Available Rides list from booking, in parallel with the alert waves
+    // (closeOffers:false keeps the alerts running). The filter inside skips scheduled/bidding rides,
+    // and goods rides reach here only once their advance is paid.
+    await moveRideToOpenPool(ride._id, dispatchConfig.settings, {
+      durationMs: dispatchConfig.openPoolDurationMs,
+      closeOffers: false,
+    }).catch(() => null);
   }
 
   try {
