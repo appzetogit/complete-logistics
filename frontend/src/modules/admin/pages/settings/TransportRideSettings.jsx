@@ -62,10 +62,20 @@ const TransportRideSettings = () => {
   const radiusError = validateRadius(settings);
   const customRadiusOn = String(settings.allow_driver_custom_search_radius ?? '0') === '1';
   const openPoolOn = String(settings.open_pool_enabled ?? '0') === '1';
+  // Open pool on: ride-live (minutes) must cover driver-find (seconds), else alerts outlive the ride.
+  const openPoolTimeError = openPoolOn
+    && Number(settings.open_pool_duration_minutes) * 60 < Number(settings.maximum_time_for_find_drivers_for_regular_ride)
+    ? 'Ride live time (open pool minutes) cannot be less than the driver find time (seconds).'
+    : '';
 
   const handleUpdate = async () => {
     if (radiusError) {
       toast.error(radiusError);
+      return;
+    }
+
+    if (openPoolTimeError) {
+      toast.error(openPoolTimeError);
       return;
     }
 
@@ -225,15 +235,18 @@ const TransportRideSettings = () => {
 
                  <div className="sm:max-w-xs">
                    <InputField
-                      label="Open pool duration (minutes)"
+                      label="Ride live time (minutes)"
                       name="open_pool_duration_minutes"
                       value={settings.open_pool_duration_minutes ?? '30'}
                       onChange={handleChange}
                       type="number"
                    />
                    <p className="text-xs text-gray-500 mt-1">
-                     Applies to every open-pool ride. A ride stays available this many minutes, then auto-cancels.
+                     How long a ride stays alive and visible in drivers' Available Rides list, then auto-cancels. Must be ≥ the driver find time.
                    </p>
+                   {openPoolTimeError && (
+                     <p className="text-xs text-red-600 mt-1 font-medium">{openPoolTimeError}</p>
+                   )}
                  </div>
                </div>
              </div>
@@ -253,13 +266,16 @@ const TransportRideSettings = () => {
                       </select>
                    </div>
 
-                   <InputField 
-                      label="Maximum Time For Find Drivers For Regular Ride" 
-                      name="maximum_time_for_find_drivers_for_regular_ride" 
-                      value={settings.maximum_time_for_find_drivers_for_regular_ride} 
-                      onChange={handleChange} 
-                      type="number" 
+                   <InputField
+                      label="Driver find time (seconds)"
+                      name="maximum_time_for_find_drivers_for_regular_ride"
+                      value={settings.maximum_time_for_find_drivers_for_regular_ride}
+                      onChange={handleChange}
+                      type="number"
                    />
+                   <p className="text-xs text-gray-500 -mt-4">
+                     How long drivers are actively alerted/pinged for a ride (the alert waves). With open pool on, keep this ≤ ride live time.
+                   </p>
 
                    <InputField 
                       label="Trip Accept/Reject Duration For Driver in Seconds" 

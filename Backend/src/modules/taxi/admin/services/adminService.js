@@ -12472,6 +12472,21 @@ export const updateGeneralSettings = async (category, payload) => {
     };
   }
 
+  // Open pool: when on, ride-live time (open_pool_duration_minutes, in minutes) must cover the
+  // driver-find time (maximum_time_for_find_drivers_for_regular_ride, in seconds), so the alert
+  // waves can never outlive the ride. Block saving an inverted pair.
+  if (category === 'transport-ride') {
+    const defaults = createDefaultBusinessSettings().transport_ride || {};
+    const merged = { ...defaults, ...(bizSettings.transport_ride || {}), ...newValues };
+    if (String(merged.open_pool_enabled) === '1') {
+      const liveSeconds = Number(merged.open_pool_duration_minutes) * 60;
+      const findSeconds = Number(merged.maximum_time_for_find_drivers_for_regular_ride);
+      if (Number.isFinite(liveSeconds) && Number.isFinite(findSeconds) && liveSeconds < findSeconds) {
+        throw new ApiError(400, 'Ride live time (open pool duration) cannot be less than the driver find time.');
+      }
+    }
+  }
+
   if (appSettingsCategoryMap[category]) {
     const key = appSettingsCategoryMap[category];
     appSettings[key] = { ...(appSettings[key] || {}), ...newValues };
