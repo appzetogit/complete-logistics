@@ -7911,6 +7911,12 @@ export const deleteVehicleType = async (id) => {
   if (!deleted) {
     throw new ApiError(404, 'Vehicle type not found');
   }
+  // Clean up its price rows too, else they linger as orphans (vehicle_type null → blank name in the list).
+  await SetPrice.deleteMany({ vehicle_type: id });
+  await SetPrice.updateMany(
+    { 'package_vehicle_prices.vehicle_type': id },
+    { $pull: { package_vehicle_prices: { vehicle_type: id } } },
+  );
   publicVehicleCatalogCache = { value: null, expiresAt: 0 };
   return true;
 };
