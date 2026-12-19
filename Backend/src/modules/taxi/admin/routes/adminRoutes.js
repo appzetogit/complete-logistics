@@ -118,6 +118,7 @@ import {
   getFirebaseSettings,
   getGoodsTypes,
   getIntercityTrips,
+  getRoundTripRides,
   getRentalPackageTypes,
   getReferralTranslations,
   getGeneralSettingsCategory,
@@ -206,6 +207,7 @@ import {
   updateDriverNeededDocument,
   updateDriverPassword,
   clearDriverCancelBlock,
+  setDriverSuspended,
   updateFirebaseSettings,
   updateOnboardingScreen,
   updateGoodsType,
@@ -355,6 +357,7 @@ adminRouter.get('/admin/drivers/:id', getDriver);
 adminRouter.patch('/admin/drivers/:id', updateDriver);
 adminRouter.patch('/admin/drivers/update-password/:id', updateDriverPassword);
 adminRouter.patch('/admin/drivers/:id/clear-cancel-block', clearDriverCancelBlock);
+adminRouter.patch('/admin/drivers/:id/suspend', setDriverSuspended);
 adminRouter.delete('/admin/drivers/:id', requireSuperAdmin, deleteDriver);
 adminRouter.post('/admin/wallet/users/:id/adjust', requireSuperAdmin, adjustUserWallet);
 adminRouter.get('/admin/wallet/users/:id/history', getUserWalletHistory);
@@ -513,6 +516,7 @@ adminRouter.get('/admin/dashboard/cancel-chart', getCancelChart);
 adminRouter.get('/admin/safety/alerts', authenticate(['admin']), listSafetyAlerts);
 adminRouter.patch('/admin/safety/alerts/:id/resolve', authenticate(['admin']), resolveSafetyAlert);
 adminRouter.get('/admin/ongoing-rides', getOngoingRides);
+adminRouter.get('/admin/round-trip-rides', getRoundTripRides);
 adminRouter.get('/admin/ride-requests', getRideRequests);
 // Rider payments refunded automatically (ride already paid...): failed / stuck ones need an admin.
 adminRouter.get('/admin/ride-payment-refunds', listRidePaymentRefunds);

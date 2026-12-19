@@ -56,6 +56,7 @@ import {
 } from "../services/walletService.js";
 import {
   assertDriverNotCancelBlocked,
+  assertDriverNotSuspended,
   getDriverCancelStatus,
   serializeCancelStatus,
 } from "../services/driverCancelService.js";
@@ -2923,6 +2924,7 @@ export const goOnline = async (req, res) => {
   }
 
   assertDriverNotCancelBlocked(existingDriver);
+  assertDriverNotSuspended(existingDriver);
 
   const todayKey = new Date().toISOString().slice(0, 10);
   const hasTodaySelfie =

@@ -15,4 +15,3 @@ scratch/
 
 # Secrets and editor config (restored after the Nov 2026 malware rewrite removed them)
 !.vscode/extensions.json
-config.bat

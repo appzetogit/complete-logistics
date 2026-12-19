@@ -187,6 +187,8 @@ export const AdminCreatePackagePrice = lazy(() => import('../modules/admin/pages
 export const AdminDriverIncentive = lazy(() => import('../modules/admin/pages/price-management/DriverIncentive'));
 export const AdminSurgePricing = lazy(() => import('../modules/admin/pages/price-management/SurgePricing'));
 export const AdminVehicleType = lazy(() => import('../modules/admin/pages/price-management/VehicleType'));
+export const AdminBidding = lazy(() => import('../modules/admin/pages/price-management/Bidding'));
+export const AdminRoundTrip = lazy(() => import('../modules/admin/pages/operations/RoundTrip'));
 export const AdminRentalVehicleTypes = lazy(() => import('../modules/admin/pages/price-management/RentalVehicleTypes'));
 export const AdminRentalCommissionManager = lazy(() => import('../modules/admin/pages/price-management/RentalCommissionManager'));
 export const AdminRentalTracking = lazy(() => import('../modules/admin/pages/price-management/RentalTracking'));

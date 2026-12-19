@@ -23,6 +23,19 @@ export const createDefaultBusinessSettings = () => ({
     enable_waze_navigation: '1',
     show_instant_ride_feature_on_mobile_app: '1',
     enable_outstation_round_trip: '1',
+    // --- Round Trip rules (admin-configurable; apps read via bootstrap) ---
+    rt_fare_mode: 'split', // 'split' = 2x distance total split across legs; 'full_each' = full one-way per leg
+    rt_return_modes: 'scheduled,on_demand', // which return options the rider sees (wait-mode removed)
+    rt_same_driver_first: '1', // offer the return to the onward driver before the open pool
+    rt_reminder_lead_min: '15', // minutes before a scheduled leg to remind the assigned driver
+    rt_free_cancel_window_min: '0', // 0 = full refund only before a driver accepts
+    rt_return_cancel_fee_early: '0', // fee when cancelling the return before a driver is dispatched
+    rt_return_cancel_fee_late: '20', // fee when cancelling after the return driver is assigned/en route
+    rt_cancel_fee_type: 'percentage', // 'percentage' | 'flat'
+    rt_cancel_fee_goes_to: 'driver', // 'driver' | 'admin'
+    rt_pickup_timeout_hours: '12', // on-demand: auto-cancel the return if "Pick me up" is not tapped in time
+    rt_auto_cancel_refund_pct: '100', // refund % of the return fare on auto-cancel
+    rt_driver_cancel_fee: '30', // charged to the driver if they cancel the return
     show_incentive_feature_for_driver: '1',
     enable_driver_loyalty: '1',
     enable_country_restrict_on_map: '1',

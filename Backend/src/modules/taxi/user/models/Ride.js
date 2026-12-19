@@ -106,6 +106,36 @@ const rideSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
     },
+    // Round-trip legs: a round trip is two linked rides. The onward leg carries the
+    // return intent (returnMode/returnScheduledAt/returnFare); on its completion a
+    // linked return leg is created (rideService). one-way rides leave all of these empty.
+    legType: {
+      type: String,
+      enum: ['', 'onward', 'return'],
+      default: '',
+      lowercase: true,
+      trim: true,
+    },
+    parentRideId: { type: mongoose.Schema.Types.ObjectId, ref: 'TaxiRide', default: null },
+    returnRideId: { type: mongoose.Schema.Types.ObjectId, ref: 'TaxiRide', default: null },
+    returnMode: {
+      type: String,
+      enum: ['', 'wait', 'scheduled', 'on_demand'],
+      default: '',
+      lowercase: true,
+      trim: true,
+    },
+    returnScheduledAt: { type: Date, default: null },
+    returnFare: { type: Number, default: 0, min: 0 },
+    returnStatus: {
+      type: String,
+      enum: ['', 'awaiting_request', 'pending', 'dispatched', 'completed', 'cancelled'],
+      default: '',
+      lowercase: true,
+      trim: true,
+    },
+    // Return leg: the onward driver, offered this leg first before the open pool (same-driver-first).
+    preferredDriverId: { type: mongoose.Schema.Types.ObjectId, ref: 'TaxiDriver', default: null },
     intercity: {
       bookingId: {
         type: String,

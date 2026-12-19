@@ -4,7 +4,7 @@ import { GoogleMap, MarkerF, PolylineF } from '@react-google-maps/api';
 import toast from 'react-hot-toast';
 import {
   ArrowLeft, Loader2, MapPin, Flag, User2, Phone, Car, CreditCard,
-  ShieldCheck, Clock3, XCircle, Package, Navigation, Hash,
+  ShieldCheck, Clock3, XCircle, Package, Navigation, Hash, Repeat,
 } from 'lucide-react';
 import { adminService } from '../../services/adminService';
 import { useBaseGoogleMapsLoader, HAS_VALID_GOOGLE_MAPS_KEY, INDIA_CENTER } from '../../utils/googleMaps';
@@ -189,6 +189,118 @@ const RideDetails = () => {
               ))}
             </div>
           </Card>
+
+          {/* Round Trip — both legs' full detail on one screen (no navigating away) */}
+          {ride.roundTrip && (() => {
+            const rt = ride.roundTrip;
+            const thisFare = ride.fare?.total ?? 0;
+            const otherFare = rt.other?.fare?.total ?? 0;
+            const onwardFare = rt.thisLeg === 'onward' ? thisFare : otherFare;
+            const returnFare = rt.thisLeg === 'onward' ? otherFare : thisFare;
+            const otherLabel = rt.thisLeg === 'onward' ? 'Return' : 'Onward';
+            return (
+              <>
+                {/* Summary: viewing leg, mode, return status, driver, combined fares */}
+                <Card title="Round Trip" icon={<Repeat size={12} />}>
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-indigo-600">
+                      Viewing: {rt.thisLeg === 'return' ? 'Return' : 'Onward'} leg
+                    </span>
+                    {rt.returnMode && (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold capitalize text-slate-600">Mode: {rt.returnMode}</span>
+                    )}
+                    {rt.returnStatus && (
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold capitalize text-emerald-700">Return: {rt.returnStatus}</span>
+                    )}
+                    {rt.other && (
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${rt.sameDriver ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                        {rt.sameDriver ? 'Same driver' : 'Different drivers'}
+                      </span>
+                    )}
+                  </div>
+                  {rt.other ? (
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Onward</p>
+                        <p className="mt-0.5 text-sm font-bold text-slate-900">₹{onwardFare}</p>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Return</p>
+                        <p className="mt-0.5 text-sm font-bold text-slate-900">₹{returnFare}</p>
+                      </div>
+                      <div className="rounded-lg bg-indigo-50 px-2.5 py-2">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-indigo-400">Total</p>
+                        <p className="mt-0.5 text-sm font-black text-indigo-700">₹{rt.combined?.fareTotal ?? (onwardFare + returnFare)}</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-500">
+                      {rt.returnMode === 'wait'
+                        ? 'Driver waited at the destination and brought the rider back in the same trip — no separate return leg.'
+                        : 'Return trip not created yet.'}
+                    </p>
+                  )}
+                </Card>
+
+                {/* The other leg's full detail inline */}
+                {rt.other && (
+                  <Card title={`${otherLabel} Leg`} icon={<Navigation size={12} />}>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-bold text-slate-500">{rt.other.requestId}</span>
+                      <span className={`rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-wide ${STATUS_STYLES[String(rt.other.status || '').toUpperCase()] || 'bg-slate-100 text-slate-600 border-slate-200'}`}>
+                        {String(rt.other.status || '').toLowerCase()}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      <div className="flex items-start gap-2">
+                        <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600"><MapPin size={11} /></div>
+                        <p className="text-xs font-semibold text-slate-900">{rt.other.pickup || 'N/A'}</p>
+                      </div>
+                      <div className="flex items-start gap-2">
+                        <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-600"><Flag size={11} /></div>
+                        <p className="text-xs font-semibold text-slate-900">{rt.other.drop || 'N/A'}</p>
+                      </div>
+                    </div>
+                    <div className="mt-2 grid grid-cols-3 gap-2">
+                      {[
+                        ['Fare', `₹${rt.other.fare?.total ?? 0}`],
+                        ['Distance', `${rt.other.fare?.distanceKm ?? 0} km`],
+                        ['Payment', String(rt.other.fare?.paymentMethod || 'cash')],
+                      ].map(([k, v]) => (
+                        <div key={k} className="rounded-lg bg-slate-50 px-2.5 py-2">
+                          <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">{k}</p>
+                          <p className="mt-0.5 text-xs font-bold capitalize text-slate-900">{v}</p>
+                        </div>
+                      ))}
+                    </div>
+                    {rt.other.driver && (
+                      <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-slate-50 px-2.5 py-2">
+                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600"><User2 size={14} /></div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-slate-900">{rt.other.driver.name || '—'}{rt.sameDriver ? ' · same driver' : ''}</p>
+                          <p className="truncate text-[10px] font-semibold text-slate-500">
+                            {rt.other.driver.phone || 'No phone'}{rt.other.driver.vehicleNumber ? ` · ${rt.other.driver.vehicleNumber}` : ''}
+                          </p>
+                        </div>
+                        {rt.other.driver.phone && (
+                          <a href={`tel:${rt.other.driver.phone}`} className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-slate-600 shadow-sm hover:bg-slate-100"><Phone size={13} /></a>
+                        )}
+                      </div>
+                    )}
+                    {Array.isArray(rt.other.timeline) && rt.other.timeline.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+                        {rt.other.timeline.map((t) => (
+                          <span key={t.label} className="text-[10px] font-semibold text-slate-500">
+                            <span className="font-bold text-slate-700">{t.label}:</span> {formatDateTime(t.at)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </Card>
+                )}
+              </>
+            );
+          })()}
 
           {/* Parcel (delivery only) */}
           {isParcel && ride.parcel && (

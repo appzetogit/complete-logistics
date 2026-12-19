@@ -2860,6 +2860,8 @@ const serializeDriver = (driver) => ({
   approve: Boolean(driver.approve),
   status: driver.status || (driver.approve ? 'approved' : 'pending'),
   active: driver.approve !== false && String(driver.status || '').toLowerCase() !== 'inactive',
+  is_suspended: Boolean(driver.isSuspended),
+  suspend_reason: driver.suspendReason || '',
   deletedAt: driver.deletedAt || null,
   deletionRequest: driver.deletionRequest || { status: 'none' },
   cancel_tracking: {
@@ -5856,6 +5858,27 @@ export const clearDriverCancelBlockForAdmin = async (id, currentAdmin = null) =>
   return serializeCancelStatus(status);
 };
 
+// Admin suspend/unsuspend (block) a driver. Suspending also kicks them offline;
+// a suspended driver can't go online or accept rides until unsuspended.
+export const setDriverSuspendedForAdmin = async (id, { suspended, reason = '' } = {}, currentAdmin = null) => {
+  const driver = await Driver.findById(id).select('service_location_id area_location_id').lean();
+  if (!driver) {
+    throw new ApiError(404, 'Driver not found');
+  }
+  if (currentAdmin) {
+    assertAdminPermission(currentAdmin, 'drivers.view', 'drivers');
+    assertServiceLocationAccess(currentAdmin, driver.area_location_id || driver.service_location_id);
+  }
+
+  const isSuspended = Boolean(suspended);
+  const update = isSuspended
+    ? { isSuspended: true, suspendReason: String(reason || '').trim(), suspendedAt: new Date(), isOnline: false }
+    : { isSuspended: false, suspendReason: '', suspendedAt: null };
+
+  const updated = await Driver.findByIdAndUpdate(id, { $set: update }, { new: true }).lean();
+  return serializeDriver(updated);
+};
+
 export const getDriverProfile = async (id) => {
   const driver = await Driver.findById(id).lean();
   if (!driver) {
@@ -6728,6 +6751,10 @@ const toAdminRideRow = (ride) => {
     liveStatus: ride.liveStatus,
     paymentOption: 'CASH',
     fare: Number(ride.fare || 0),
+    // Round-trip return leg (empty for one-way / wait-model rides).
+    returnMode: ride.returnMode || '',
+    returnStatus: ride.returnStatus || '',
+    returnScheduledAt: ride.returnScheduledAt || null,
     pickupLabel: formatRidePointLabel(ride.pickupLocation, 'Pickup'),
     dropLabel: formatRidePointLabel(ride.dropLocation, 'Drop'),
     pickupLocation: ride.pickupLocation,
@@ -7326,6 +7353,18 @@ export const listIntercityTrips = async (query = {}) => {
   });
 };
 
+// Every round-trip booking, any status, for the admin Round Trip screen.
+export const listRoundTripRides = async (query = {}) => {
+  return listAdminRides({
+    query,
+    baseFilter: {
+      tripMode: 'round_trip',
+    },
+    variant: 'round_trip',
+    serializer: toAdminRideRow,
+  });
+};
+
 // Read-only full detail of one ride/delivery for the admin Trip/Delivery Details
 // page: rider, pickup/drop (with coords for the map), OTP, accepted driver, the
 // drivers who rejected (resolved to names) and a timeline. No writes.
@@ -7371,12 +7410,69 @@ export const getAdminRideDetail = async (rideId) => {
   const serviceType = ride.serviceType || 'ride';
   const distanceMeters = Number(ride.actualDistanceMeters || ride.estimatedDistanceMeters || 0);
 
+  // Round trip: surface the OTHER leg's full detail (the return for an onward, the
+  // onward for a return) so one screen shows the whole round trip — no navigating to a
+  // second page. A 'wait' round trip has no separate leg (single ride), so other stays null.
+  let roundTrip = null;
+  const isRtReturn = ride.legType === 'return' && ride.parentRideId;
+  const isRtOnward = ride.tripMode === 'round_trip';
+  if (isRtReturn || isRtOnward) {
+    const linkedId = isRtReturn ? ride.parentRideId : ride.returnRideId;
+    let other = null;
+    let onward = ride;
+    if (linkedId) {
+      const l = await Ride.findById(linkedId).populate('driverId', 'name phone vehicleType vehicleNumber').lean();
+      if (l) {
+        if (isRtReturn) onward = l;
+        const lDist = Number(l.actualDistanceMeters || l.estimatedDistanceMeters || 0);
+        other = {
+          id: String(l._id),
+          requestId: `REQ_${String(l._id).slice(-12).toUpperCase()}`,
+          legType: l.legType || (isRtReturn ? 'onward' : 'return'),
+          status: l.status || '',
+          pickup: l.pickupAddress || '',
+          drop: l.dropAddress || '',
+          fare: {
+            total: Number(l.fare || 0),
+            base: Number(l.baseFare || 0),
+            distanceKm: Math.round((lDist / 1000) * 100) / 100,
+            paymentMethod: String(l.paymentMethod || 'cash'),
+          },
+          driver: l.driverId
+            ? { id: String(l.driverId._id), name: l.driverId.name || '', phone: l.driverId.phone || '', vehicleNumber: l.driverId.vehicleNumber || '' }
+            : null,
+          timeline: [
+            { label: 'Requested', at: l.createdAt || null },
+            { label: 'Accepted', at: l.acceptedAt || null },
+            { label: 'Started', at: l.startedAt || null },
+            { label: 'Completed', at: l.completedAt || null },
+            { label: 'Cancelled', at: l.cancellation?.at || null },
+          ].filter((t) => t.at),
+        };
+      }
+    }
+    const thisDriverId = ride.driverId ? String(ride.driverId._id) : null;
+    const otherDriverId = other?.driver?.id || null;
+    roundTrip = {
+      thisLeg: isRtReturn ? 'return' : 'onward',
+      returnMode: onward?.returnMode || null,
+      returnStatus: onward?.returnStatus || null,
+      sameDriver: Boolean(thisDriverId && otherDriverId && thisDriverId === otherDriverId),
+      other,
+      combined: {
+        fareTotal: Number(ride.fare || 0) + Number(other?.fare?.total || 0),
+        distanceKm: Math.round((distanceMeters / 1000 + Number(other?.fare?.distanceKm || 0)) * 100) / 100,
+      },
+    };
+  }
+
   return {
     id: String(ride._id),
     serviceType,
     requestId: `${serviceType === 'parcel' ? 'DEL' : 'REQ'}_${String(ride._id).slice(-12).toUpperCase()}`,
     status: ride.status || '',
     liveStatus: ride.liveStatus || '',
+    roundTrip,
     createdAt: ride.createdAt || null,
     // Open ride pool (read-only): when the ride is parked in the pool, how long it stays open.
     openPool: ride.isOpenPool
@@ -7911,6 +8007,12 @@ export const deleteVehicleType = async (id) => {
   if (!deleted) {
     throw new ApiError(404, 'Vehicle type not found');
   }
+  // Clean up its price rows too, else they linger as orphans (vehicle_type null → blank name in the list).
+  await SetPrice.deleteMany({ vehicle_type: id });
+  await SetPrice.updateMany(
+    { 'package_vehicle_prices.vehicle_type': id },
+    { $pull: { package_vehicle_prices: { vehicle_type: id } } },
+  );
   publicVehicleCatalogCache = { value: null, expiresAt: 0 };
   return true;
 };
@@ -12431,6 +12533,12 @@ export const getGeneralSettings = async (category) => {
   // Older saved settings lack the hybrid-radius keys: show the real defaults so the page never has to guess them.
   if (businessKey === 'transport_ride') {
     return { settings: { ...(createDefaultBusinessSettings().transport_ride || {}), ...section } };
+  }
+
+  // Same for customization: older stored settings predate the round-trip rt_* keys, so merge defaults
+  // under the stored values (so the admin page and app bootstrap always see them).
+  if (businessKey === 'customization') {
+    return { settings: { ...(createDefaultBusinessSettings().customization || {}), ...section } };
   }
 
   return { settings: section };
