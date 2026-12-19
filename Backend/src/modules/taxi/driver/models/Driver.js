@@ -256,6 +256,10 @@ const driverSchema = new mongoose.Schema(
       default: 'approved',
       trim: true,
     },
+    // Admin suspend/block: a suspended driver can't go online or receive/accept rides.
+    isSuspended: { type: Boolean, default: false },
+    suspendReason: { type: String, default: '', trim: true },
+    suspendedAt: { type: Date, default: null },
     rating: {
       type: Number,
       default: 0,

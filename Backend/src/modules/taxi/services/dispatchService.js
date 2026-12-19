@@ -26,7 +26,7 @@ import {
 } from './rideService.js';
 import { SOCKET_EVENTS } from '../socket/events.js';
 import { releaseRideWalletHold, releaseStaleRideWalletHolds } from './rideWalletService.js';
-import { getTransportRideSettings, resolveTransportDispatchConfig } from './transportSettingsService.js';
+import { getCustomizationSettings, getTransportRideSettings, resolveTransportDispatchConfig } from './transportSettingsService.js';
 import { sendPushNotificationToEntities } from './pushNotificationService.js';
 import { ApiError } from '../../../utils/ApiError.js';
 import { registerDriverCancel, serializeCancelStatus } from '../driver/services/driverCancelService.js';
@@ -43,6 +43,10 @@ import {
 const activeDispatches = new Map();
 let ioInstance = null;
 const scheduledDispatchTimers = new Map();
+// Reminder push fired this many ms BEFORE a scheduled ride's time, to the driver who pre-accepted it.
+// ponytail: fixed 15 min; make it an admin setting in Phase 5 if needed.
+const SCHEDULED_REMINDER_LEAD_MS = 15 * 60 * 1000;
+const scheduledReminderTimers = new Map();
 const dispatchLeaseRefreshTimers = new Map();
 const lateDriverNotificationTimestamps = new Map();
 const lateDriverNotificationInflight = new Map();
@@ -216,6 +220,26 @@ const computeCancellationFeeAmount = ({ ride, feeType, feeValue }) => {
 };
 
 const resolveCancellationPricing = async (ride, session) => {
+  // Round-trip return leg: cancellation uses the admin rt_* rules, not the set-price fee.
+  // Feeds settleUserCancellationFee, previewUserCancellation and settleDriverCancellationFee.
+  if (ride?.legType === 'return') {
+    const c = await getCustomizationSettings().catch(() => ({}));
+    const feeType = String(c.rt_cancel_fee_type || 'percentage').trim().toLowerCase() === 'flat' ? 'fixed' : 'percentage';
+    const isLate = Boolean(ride.driverId); // a driver committed -> late; otherwise early
+    let userFee = Number(isLate ? c.rt_return_cancel_fee_late : c.rt_return_cancel_fee_early) || 0;
+    const windowMin = Number(c.rt_free_cancel_window_min) || 0;
+    if (windowMin > 0 && ride.createdAt && (Date.now() - new Date(ride.createdAt).getTime()) <= windowMin * 60 * 1000) {
+      userFee = 0; // inside the free-cancel window
+    }
+    return {
+      user_cancellation_fee: userFee,
+      user_cancellation_fee_type: feeType,
+      driver_cancellation_fee: Number(c.rt_driver_cancel_fee) || 0,
+      driver_cancellation_fee_type: feeType,
+      cancellation_fee_goes_to: String(c.rt_cancel_fee_goes_to || 'driver').trim().toLowerCase(),
+    };
+  }
+
   if (!ride?.vehicleTypeId) {
     return null;
   }
@@ -771,6 +795,11 @@ const clearScheduledDispatchTimer = (rideId) => {
     clearTimeout(timer);
     scheduledDispatchTimers.delete(key);
   }
+  const reminderTimer = scheduledReminderTimers.get(key);
+  if (reminderTimer) {
+    clearTimeout(reminderTimer);
+    scheduledReminderTimers.delete(key);
+  }
 };
 
 export const stopDispatchFlow = (rideId, { releaseLease = true } = {}) => {
@@ -899,6 +928,7 @@ const pushCoordinate = (point, index) => {
 const buildRideRequestPushDetails = ({ ride, bookedVehicle, requestExpiresAt, dispatchConfig }) => {
   const meters = Number(ride.estimatedDistanceMeters);
   return {
+    tripMode: ride.tripMode || 'one_way',
     pickupAddress: ride.pickupAddress || '',
     dropAddress: ride.dropAddress || '',
     pickupLat: pushCoordinate(ride.pickupLocation, 1),
@@ -927,6 +957,9 @@ const buildRideRequestPayload = ({
   rideId: String(ride._id),
   type: ride.serviceType || 'ride',
   serviceType: ride.serviceType || 'ride',
+  // Round-trip flag so the driver's request card can show the return-leg badge
+  // BEFORE accepting (the driver app already renders it off `tripMode`).
+  tripMode: ride.tripMode || 'one_way',
   userId: String(ride.userId),
   user: {
     id: ride.userId?._id ? String(ride.userId._id) : String(ride.userId || ''),
@@ -1191,6 +1224,17 @@ export const markDriverRejectedFromDispatch = async (rideId, driverId) => {
 
   saveDispatchState(rideId, { rejectedDriverIds });
   await persistDispatchTrackingProgress({ rideId, rejectedDriverIds: [String(driverId)] });
+
+  // Live-tick the rider's "X of Y captains didn't accept" counter on each rejection — broadcast
+  // waves can be seconds apart, so without this the count would look frozen between waves.
+  const ride = await Ride.findById(rideId).select('userId status').lean();
+  if (ride?.userId) {
+    emitToRoom(getUserRoom(ride.userId), 'rideSearchUpdate', {
+      rideId: String(rideId),
+      status: ride.status,
+      rejectedDrivers: rejectedDriverIds.length,
+    });
+  }
 };
 
 // Open ride pool (admin toggle: transport_ride.open_pool_enabled). Instead of cancelling an
@@ -1408,6 +1452,20 @@ const CANCEL_TRANSACTION_ATTEMPTS = 4;
 const isTransientTransactionError = (error) =>
   Boolean(error?.hasErrorLabel?.('TransientTransactionError')) || error?.code === 112;
 
+// A round-trip return leg was cancelled: mark it on the parent (so app/admin see it) and tell the rider.
+const syncParentReturnStatusOnLegCancel = async (ride) => {
+  if (ride?.legType !== 'return' || !ride?.parentRideId) return;
+  try {
+    await Ride.updateOne({ _id: ride.parentRideId }, { $set: { returnStatus: 'cancelled' } });
+    emitToRoom(getUserRoom(ride.userId), 'roundTrip:returnCancelled', {
+      parentRideId: String(ride.parentRideId),
+      returnRideId: String(ride._id),
+    });
+  } catch (error) {
+    console.error('Failed to sync parent returnStatus on leg cancel', String(ride._id), error?.message || error);
+  }
+};
+
 export const cancelRideByUser = async ({ rideId, userId, reason = '' }) => {
   const dispatchState = getDispatchState(rideId);
   stopDispatchFlow(rideId, { releaseLease: false });
@@ -1493,6 +1551,7 @@ export const cancelRideByUser = async ({ rideId, userId, reason = '' }) => {
     session.endSession();
   }
   await persistDispatchTrackingProgress({ rideId, reset: true }).catch(() => null);
+  await syncParentReturnStatusOnLegCancel(ride);
   // Rider cancelled: part of the goods advance is kept, the rest refunded.
   const advanceOutcome = await settleGoodsAdvanceOnRiderCancel(ride);
   if (advanceOutcome.status) {
@@ -1628,6 +1687,7 @@ export const cancelScheduledRideByDriver = async ({ rideId, driverId }) => {
   }
   await persistDispatchTrackingProgress({ rideId, reset: true }).catch(() => null);
 
+  await syncParentReturnStatusOnLegCancel(ride);
   const advanceRefund = await refundGoodsAdvanceForRide(ride._id, 'cancelled_by_driver');
   ride.$locals.advance = {
     status: advanceRefund.refunded ? 'refunded' : (ride.goodsAdvance?.status || 'none'),
@@ -1743,6 +1803,8 @@ export const cancelActiveRideByDriver = async ({ rideId, driverId, reason = '' }
           liveStatus: RIDE_LIVE_STATUS.SEARCHING,
           acceptedAt: null,
           arrivedAt: null,
+          // A return leg's preferred (onward) driver just bailed: don't re-offer it to them.
+          preferredDriverId: null,
         },
         $unset: { acceptSelfie: 1 },
         $push: { driverCancellations: cancellationEntry },
@@ -1915,6 +1977,37 @@ const dispatchAttempt = async (rideId, attemptIndex = 0) => {
       attemptIndex,
     );
     const dispatchVehicleTypeIds = getDispatchVehicleTypeIds(ride);
+
+    // Round-trip return — same-driver-first: on the first attempt, offer the leg to the onward
+    // driver alone (if online, free and eligible). If they do not take it, the next attempt falls
+    // through to the normal pool below. Guarded by preferredDriverId, so other rides are untouched.
+    const preferredDriverId = ride.preferredDriverId ? String(ride.preferredDriverId) : '';
+    if (attemptIndex === 0 && preferredDriverId && !new Set(dispatchState.notifiedDriverIds).has(preferredDriverId)) {
+      const preferred = await Driver.findById(preferredDriverId)
+        .select('vehicleTypeId vehicleType vehicleIconType serviceCategories isOnline isOnRide wallet');
+      if (preferred && preferred.isOnline && !preferred.isOnRide && !preferred.wallet?.isBlocked
+        && isDriverEligibleForRideVehicle(preferred, ride)) {
+        saveDispatchState(rideId, {
+          radiusIndex: attemptIndex,
+          driverIds: [preferredDriverId],
+          notifiedDriverIds: [...dispatchState.notifiedDriverIds, preferredDriverId],
+          timer: null,
+        });
+        await emitRideRequestToDrivers({
+          ride,
+          targetDrivers: [{ _id: preferred._id }],
+          effectiveRadius: 0,
+          dispatchVehicleTypeIds,
+          dispatchConfig,
+          attemptIndex,
+        });
+        await persistDispatchTrackingProgress({ rideId, notifiedDriverIds: [preferredDriverId] }).catch(() => null);
+        // Give the onward driver this window; the next attempt opens it to the pool.
+        scheduleNextAttempt(rideId, attemptIndex + 1, dispatchConfig.retryDelayMs);
+        return;
+      }
+    }
+
     if (dispatchConfig.dispatchType === 'one_by_one' && attemptIndex > 0 && dispatchState.driverIds.length) {
       closeDriverRequestWindow(rideId, dispatchState.driverIds);
     }
@@ -1973,6 +2066,8 @@ const dispatchAttempt = async (rideId, attemptIndex = 0) => {
       maxAttempts: dispatchConfig.maxAttempts,
       matchedDrivers: targetDrivers.length,
       totalNotifiedDrivers: nextNotifiedDriverIds.length,
+      totalPoolDrivers: drivers.length,
+      rejectedDrivers: dispatchState.rejectedDriverIds.length,
     });
 
     if (attemptIndex >= dispatchConfig.maxAttempts - 1) {
@@ -2007,6 +2102,30 @@ const dispatchAttempt = async (rideId, attemptIndex = 0) => {
     stopDispatchFlow(rideId);
     throw error;
   }
+};
+
+// Scheduled-ride reminder: ~15 min before the scheduled time, nudge the driver who pre-accepted it
+// (and the rider). If nobody has accepted yet there is nothing to remind — the just-in-time dispatch
+// at the scheduled time offers it to the pool. Covers both a scheduled onward pickup and a scheduled return.
+const sendScheduledLegReminder = async (rideId) => {
+  scheduledReminderTimers.delete(String(rideId));
+  const ride = await Ride.findById(rideId).select('driverId userId status scheduledAt pickupAddress legType serviceType');
+  if (!ride || [RIDE_STATUS.CANCELLED, RIDE_STATUS.COMPLETED].includes(ride.status) || !ride.driverId) {
+    return;
+  }
+  const isReturn = ride.legType === 'return';
+  sendPushNotificationToEntities({
+    driverIds: [String(ride.driverId)],
+    userIds: [String(ride.userId)],
+    title: isReturn ? 'Return pickup soon' : 'Scheduled trip soon',
+    body: ride.pickupAddress
+      ? `Pickup in ~15 min at ${ride.pickupAddress}`
+      : 'Your scheduled pickup is in about 15 minutes.',
+    collapseKey: `ride_reminder_${String(ride._id)}`,
+    data: { type: 'scheduled_reminder', rideId: String(ride._id), legType: ride.legType || '' },
+  }).catch((error) => {
+    console.error('Failed to send scheduled ride reminder', String(rideId), error?.message || error);
+  });
 };
 
 export const startDispatchFlow = async (ride, { forceRestart = false } = {}) => {
@@ -2044,6 +2163,20 @@ export const startDispatchFlow = async (ride, { forceRestart = false } = {}) => 
     }, delayMs);
 
     scheduledDispatchTimers.set(rideId, timer);
+    // Arm a reminder before the scheduled time (admin rt_reminder_lead_min, default 15 min), for
+    // whoever pre-accepts this scheduled ride.
+    const custom = await getCustomizationSettings().catch(() => ({}));
+    const leadMin = Number(custom?.rt_reminder_lead_min);
+    const leadMs = Number.isFinite(leadMin) && leadMin > 0 ? leadMin * 60 * 1000 : SCHEDULED_REMINDER_LEAD_MS;
+    const reminderDelayMs = delayMs - leadMs;
+    if (reminderDelayMs > 0) {
+      const reminderTimer = setTimeout(() => {
+        sendScheduledLegReminder(rideId).catch((error) => {
+          console.error('Scheduled reminder failed', error);
+        });
+      }, reminderDelayMs);
+      scheduledReminderTimers.set(rideId, reminderTimer);
+    }
     return;
   }
 
@@ -2199,6 +2332,30 @@ export const healStaleDriverOnRideFlags = async () => {
   return staleIds.length;
 };
 
+// On-demand round-trip returns the rider never requested: after rt_pickup_timeout_hours past the
+// onward completion, mark the return cancelled so it doesn't hang forever. Nothing is held for an
+// unrequested on-demand return, so there is nothing to refund.
+// ponytail: rt_auto_cancel_refund_pct only bites if a future model pre-charges the return fare.
+const sweepExpiredOnDemandReturns = async () => {
+  const c = await getCustomizationSettings().catch(() => ({}));
+  const hours = Number(c.rt_pickup_timeout_hours) || 0;
+  if (hours <= 0) return 0;
+  const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
+  const stale = await Ride.find({
+    tripMode: 'round_trip',
+    legType: 'onward',
+    returnMode: 'on_demand',
+    returnStatus: 'awaiting_request',
+    completedAt: { $lte: cutoff },
+  }).select('_id userId').limit(100);
+  for (const parent of stale) {
+    // Guard on the status so a just-arrived "Pick me up" request isn't clobbered.
+    await Ride.updateOne({ _id: parent._id, returnStatus: 'awaiting_request' }, { $set: { returnStatus: 'cancelled' } });
+    emitToRoom(getUserRoom(parent.userId), 'roundTrip:returnExpired', { parentRideId: String(parent._id) });
+  }
+  return stale.length;
+};
+
 export const startDispatchRecoveryLoop = () => {
   if (dispatchRecoveryTimer) {
     return;
@@ -2216,6 +2373,9 @@ export const startDispatchRecoveryLoop = () => {
     });
     healStaleDriverOnRideFlags().catch((error) => {
       console.error('Stale isOnRide sweep failed', error);
+    });
+    sweepExpiredOnDemandReturns().catch((error) => {
+      console.error('On-demand return expiry sweep failed', error);
     });
     // Backstop: a wallet hold left on a cancelled ride goes back to the rider.
     releaseStaleRideWalletHolds().catch((error) => {

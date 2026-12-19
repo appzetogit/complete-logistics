@@ -916,6 +916,7 @@ const AdminLayout = () => {
           { icon: Car, label: 'Trip Requests', path: '/admin/trips', permission: 'trips.view' },
           { icon: Package, label: 'Delivery Requests', path: '/admin/deliveries', permission: 'deliveries.view' },
           { icon: Clock, label: 'Ongoing Requests', path: '/admin/ongoing', permission: 'ongoing.view' },
+          { icon: Car, label: 'Round Trip', path: '/admin/round-trip', permission: 'ongoing.view' },
         ],
       },
       {
@@ -1051,6 +1052,7 @@ const AdminLayout = () => {
             subItems: [
               { label: 'App Modules', path: '/admin/pricing/app-modules', permission: 'settings.view' },
               { label: 'Vehicle Type', path: '/admin/pricing/vehicle-type', permission: 'vehicle_types.view' },
+              { label: 'Bidding', path: '/admin/pricing/bidding', permission: 'vehicle_types.view' },
               { label: 'Home Sections', path: '/admin/settings/user-app/home-sections', permission: 'settings.view' },
               { label: 'Everything In Minutes', path: '/admin/settings/user-app/everything-in-minutes', permission: 'settings.view' },
               { label: 'Explore Cards', path: '/admin/settings/user-app/explore-cards', permission: 'settings.view' },

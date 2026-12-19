@@ -75,6 +75,7 @@ import {
   AdminNegativeBalanceDrivers,
   AdminNotificationChannels,
   AdminOngoing,
+  AdminRoundTrip,
   AdminRideDetails,
   AdminOnboardingScreens,
   AdminOwnerBookings,
@@ -136,6 +137,7 @@ import {
   AdminUserSubscriptionCreate,
   AdminUserSubscriptions,
   AdminVehicleType,
+  AdminBidding,
   AdminWalletPayment,
   AdminPaymentRefunds,
   AdminWalletSettings,
@@ -210,6 +212,7 @@ const adminRoutes = (
       <Route path="trips" element={<AdminTrips />} />
       <Route path="deliveries" element={<AdminDeliveries />} />
       <Route path="ongoing" element={<AdminOngoing />} />
+      <Route path="round-trip" element={<AdminRoundTrip />} />
       <Route path="rides/:id" element={<AdminRideDetails />} />
       <Route path="bus-service" element={<AdminBusServiceManager />} />
       <Route path="bus-service/pending-drivers" element={<AdminPendingBusDrivers />} />
@@ -352,6 +355,7 @@ const adminRoutes = (
         <Route path="vehicle-type" element={<AdminVehicleType />} />
         <Route path="vehicle-type/create" element={<AdminVehicleType mode="create" />} />
         <Route path="vehicle-type/edit/:id" element={<AdminVehicleType mode="edit" />} />
+        <Route path="bidding" element={<AdminBidding />} />
         <Route path="rental-vehicles" element={<AdminRentalVehicleTypes />} />
         <Route path="rental-vehicles/create" element={<AdminRentalVehicleTypes mode="create" />} />
         <Route path="rental-vehicles/edit/:id" element={<AdminRentalVehicleTypes mode="edit" />} />

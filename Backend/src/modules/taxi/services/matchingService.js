@@ -71,6 +71,8 @@ const buildDriverMatchFilters = ({ zoneId, serviceLocationId, vehicleTypeId, veh
   return {
     isOnline: true,
     isOnRide: false,
+    // Admin-suspended drivers get no offers.
+    isSuspended: { $ne: true },
     // Drivers blocked for cancelling too many accepted rides get no offers.
     $nor: [{ 'cancelTracking.blockedUntil': { $gt: new Date() } }],
     $or: [

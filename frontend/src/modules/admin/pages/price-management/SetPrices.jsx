@@ -795,7 +795,7 @@ const SetPrices = ({ mode }) => {
                           <td className="px-4 py-2 text-xs text-slate-600 font-medium">
                             {prize.transport_type === 'both' ? 'All' : (prize.transport_type === 'taxi' ? 'Ride Hailing' : (prize.transport_type || 'All'))}
                           </td>
-                          <td className="px-4 py-2 text-xs text-slate-800 font-bold capitalize">{(prize.vehicle_type_name || 'Premium Car').toLowerCase()}</td>
+                          <td className="px-4 py-2 text-xs text-slate-800 font-bold capitalize">{prize.vehicle_type_name ? prize.vehicle_type_name.toLowerCase() : '— deleted vehicle —'}</td>
                           <td className="px-4 py-2">
                              <StatusToggle active={Number(prize.active) === 1} onToggle={async () => {
                                try {

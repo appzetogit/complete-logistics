@@ -21,7 +21,7 @@ import { User } from '../user/models/User.js';
 import { UserWallet } from '../user/models/UserWallet.js';
 import { consumeUserSubscriptionRide, resolveApplicableUserSubscription } from '../user/services/subscriptionService.js';
 import { consumeFreeRide, resolveFreeRideForNewRide } from '../user/services/freeRideService.js';
-import { assertDriverNotCancelBlocked } from '../driver/services/driverCancelService.js';
+import { assertDriverNotCancelBlocked, assertDriverNotSuspended } from '../driver/services/driverCancelService.js';
 import {
   getRemainingFare,
   resolveGoodsAdvanceForNewRide,
@@ -30,7 +30,7 @@ import {
 import { applyPromoToRideInTransaction } from './promoService.js';
 import { UNPAID_COLLECTION_FILTER, canRidePayOnline, rideFareDue } from './ridePaymentState.js';
 import { getTipSettings } from './appSettingsService.js';
-import { getBidRideSettings, getTransportRideSettings } from './transportSettingsService.js';
+import { getBidRideSettings, getCustomizationSettings, getTransportRideSettings } from './transportSettingsService.js';
 import {
   captureRideWalletPayment,
   holdWalletForRide,
@@ -1000,6 +1000,9 @@ export const createRideRecord = async ({
   paymentMethod,
   serviceType,
   tripMode,
+  returnMode,
+  returnScheduledAt,
+  returnFare,
   parcel,
   intercity,
   promo_code,
@@ -1180,6 +1183,18 @@ export const createRideRecord = async ({
 
   const promoCode = typeof promo_code === 'string' ? promo_code.trim() : '';
   const normalizedScheduledAt = normalizeScheduledAt(scheduledAt);
+  // Round-trip leg setup. A round trip = two linked rides. 'wait' stays a single ride
+  // (driver waits at the destination, case 1); 'scheduled'/'on_demand' make this the
+  // ONWARD leg, and a linked return leg is created when it completes.
+  const isRoundTrip = String(tripMode || '').toLowerCase() === 'round_trip';
+  const normalizedTripMode = isRoundTrip ? 'round_trip' : 'one_way';
+  // wait-mode removed: only scheduled/on_demand are valid. A stray 'wait' (old app) falls back to ''.
+  const normalizedReturnMode = isRoundTrip && ['scheduled', 'on_demand'].includes(String(returnMode || '').toLowerCase())
+    ? String(returnMode).toLowerCase()
+    : '';
+  const resolvedLegType = normalizedReturnMode === 'scheduled' || normalizedReturnMode === 'on_demand' ? 'onward' : '';
+  const normalizedReturnScheduledAt = normalizedReturnMode === 'scheduled' ? normalizeScheduledAt(returnScheduledAt) : null;
+  const normalizedReturnFare = Number(returnFare || 0) > 0 ? Math.round(Number(returnFare) * 100) / 100 : 0;
   // Free rides take priority over subscriptions. Negotiated (bidding) rides are
   // never free: their fare can rise after booking, past what was covered.
   const freeRide = pricingNegotiationMode === 'none'
@@ -1300,7 +1315,11 @@ export const createRideRecord = async ({
       vehicleIconType: resolvedVehicleIconType,
       vehicleIconUrl: resolvedVehicleIconUrl,
       serviceType: normalizedServiceType,
-      tripMode: String(tripMode || '').toLowerCase() === 'round_trip' ? 'round_trip' : 'one_way',
+      tripMode: normalizedTripMode,
+      legType: resolvedLegType,
+      returnMode: normalizedReturnMode,
+      returnScheduledAt: normalizedReturnScheduledAt,
+      returnFare: normalizedReturnFare,
       pickupLocation: toPoint(pickupCoords, 'pickup'),
       pickupAddress: normalizeAddress(pickupAddress),
       dropLocation: toPoint(dropCoords, 'drop'),
@@ -1361,6 +1380,11 @@ export const createRideRecord = async ({
             vehicleIconType: resolvedVehicleIconType,
             vehicleIconUrl: resolvedVehicleIconUrl,
             serviceType: normalizedServiceType,
+            tripMode: normalizedTripMode,
+            legType: resolvedLegType,
+            returnMode: normalizedReturnMode,
+            returnScheduledAt: normalizedReturnScheduledAt,
+            returnFare: normalizedReturnFare,
             pickupLocation: toPoint(pickupCoords, 'pickup'),
             pickupAddress: normalizeAddress(pickupAddress),
             dropLocation: toPoint(dropCoords, 'drop'),
@@ -1653,6 +1677,78 @@ export const serializeRidePaymentState = (ride) => {
   };
 };
 
+// --- Round-trip return leg ---
+// Create the linked return leg (drop -> pickup, swapped) for a completed onward ride and
+// dispatch it. A scheduled return carries its scheduledAt (dispatch fires at that time); an
+// on-demand return carries none (dispatch now). Shared by ride completion and "Pick me up".
+const createAndDispatchReturnLeg = async (parentRide) => {
+  const returnRide = await createRideRecord({
+    userId: parentRide.userId,
+    pickupCoords: parentRide.dropLocation?.coordinates,
+    dropCoords: parentRide.pickupLocation?.coordinates,
+    pickupAddress: parentRide.dropAddress,
+    dropAddress: parentRide.pickupAddress,
+    fare: Number(parentRide.returnFare || 0),
+    estimatedDistanceMeters: parentRide.estimatedDistanceMeters,
+    estimatedDurationMinutes: parentRide.estimatedDurationMinutes,
+    vehicleTypeId: parentRide.vehicleTypeId,
+    paymentMethod: parentRide.paymentMethod,
+    serviceType: parentRide.serviceType,
+    tripMode: 'one_way',
+    service_location_id: parentRide.service_location_id,
+    transport_type: parentRide.transport_type,
+    scheduledAt: parentRide.returnMode === 'scheduled' ? parentRide.returnScheduledAt : null,
+  });
+  // Same-driver-first (admin rt_same_driver_first): offer the return to the onward driver before the
+  // open pool (dispatchAttempt). Off -> preferredDriverId stays null and it goes straight to the pool.
+  const custom = await getCustomizationSettings().catch(() => ({}));
+  const sameDriverFirst = String(custom?.rt_same_driver_first ?? '1') === '1';
+  await Ride.updateOne(
+    { _id: returnRide._id },
+    { $set: { legType: 'return', parentRideId: parentRide._id, preferredDriverId: sameDriverFirst ? (parentRide.driverId || null) : null } },
+  );
+  await Ride.updateOne({ _id: parentRide._id }, { $set: { returnRideId: returnRide._id, returnStatus: 'dispatched' } });
+  const { startDispatchFlow } = await import('./dispatchService.js');
+  await startDispatchFlow(returnRide);
+  return returnRide;
+};
+
+// Rider taps "Pick me up": create + dispatch the on-demand return leg now.
+export const requestReturnLeg = async ({ rideId, userId }) => {
+  const parentRide = await Ride.findOne({ _id: rideId, userId });
+  if (!parentRide) {
+    throw new ApiError(404, 'Ride not found');
+  }
+  if (parentRide.tripMode !== 'round_trip' || parentRide.legType !== 'onward' || parentRide.returnMode !== 'on_demand') {
+    throw new ApiError(409, 'This ride has no on-demand return to request');
+  }
+  if (parentRide.returnRideId) {
+    throw new ApiError(409, 'The return has already been requested');
+  }
+  if (parentRide.status !== RIDE_STATUS.COMPLETED) {
+    throw new ApiError(409, 'You can request the return only after the first trip ends');
+  }
+  const returnRide = await createAndDispatchReturnLeg(parentRide);
+  return populateRideRealtime(returnRide._id);
+};
+
+// Rider cancels a return that has not been requested yet (no return leg exists). A return leg
+// that is already dispatched is a normal ride, cancelled through the usual cancel endpoint.
+export const cancelReturnRequest = async ({ rideId, userId }) => {
+  const parentRide = await Ride.findOne({ _id: rideId, userId });
+  if (!parentRide) {
+    throw new ApiError(404, 'Ride not found');
+  }
+  if (parentRide.returnRideId) {
+    throw new ApiError(409, 'The return trip is already booked; cancel it from the return ride.');
+  }
+  if (parentRide.tripMode !== 'round_trip' || !['on_demand', 'scheduled'].includes(parentRide.returnMode)) {
+    throw new ApiError(409, 'This ride has no pending return to cancel');
+  }
+  await Ride.updateOne({ _id: parentRide._id }, { $set: { returnStatus: 'cancelled' } });
+  return { rideId: String(parentRide._id), returnStatus: 'cancelled' };
+};
+
 export const serializeRideRealtime = (ride, { audience = RIDE_AUDIENCE.USER } = {}) => ({
   rideId: String(ride._id),
   room: getRideRoom(ride._id),
@@ -1660,6 +1756,13 @@ export const serializeRideRealtime = (ride, { audience = RIDE_AUDIENCE.USER } = 
   type: ride.serviceType || 'ride',
   serviceType: ride.serviceType || 'ride',
   tripMode: ride.tripMode || 'one_way',
+  legType: ride.legType || '',
+  parentRideId: ride.parentRideId ? String(ride.parentRideId) : null,
+  returnRideId: ride.returnRideId ? String(ride.returnRideId) : null,
+  returnMode: ride.returnMode || '',
+  returnScheduledAt: ride.returnScheduledAt || null,
+  returnFare: Number(ride.returnFare || 0),
+  returnStatus: ride.returnStatus || '',
   status: ride.status,
   liveStatus: ride.liveStatus,
   fare: ride.fare,
@@ -1903,6 +2006,16 @@ export const listRideHistoryForIdentity = async ({ role, entityId, limit = 50, p
       '_id',
       'deliveryId',
       'serviceType',
+      // Round-trip return-leg fields: the history serializer already emits these,
+      // so they must be selected or the rider app can never see a pending return.
+      'tripMode',
+      'legType',
+      'parentRideId',
+      'returnRideId',
+      'returnMode',
+      'returnScheduledAt',
+      'returnFare',
+      'returnStatus',
       'status',
       'liveStatus',
       'fare',
@@ -1973,6 +2086,13 @@ export const listRideHistoryForIdentity = async ({ role, entityId, limit = 50, p
     type: ride.serviceType || 'ride',
     serviceType: ride.serviceType || 'ride',
     tripMode: ride.tripMode || 'one_way',
+    legType: ride.legType || '',
+    parentRideId: ride.parentRideId ? String(ride.parentRideId) : null,
+    returnRideId: ride.returnRideId ? String(ride.returnRideId) : null,
+    returnMode: ride.returnMode || '',
+    returnScheduledAt: ride.returnScheduledAt || null,
+    returnFare: Number(ride.returnFare || 0),
+    returnStatus: ride.returnStatus || '',
     status: ride.status,
     liveStatus: ride.liveStatus,
     fare: ride.fare,
@@ -2106,6 +2226,7 @@ export const acceptRideAssignment = async ({ rideId, driverId, selfieUrl = '' })
       }
 
       assertDriverNotCancelBlocked(driver);
+      assertDriverNotSuspended(driver);
       await ensureDriverWalletCanAcceptRide(driver, { session });
 
       ride.driverId = driver._id;
@@ -2600,6 +2721,15 @@ export const updateRideLifecycle = async ({
       Driver.findByIdAndUpdate(driverId, { isOnRide: false }),
     ]);
 
+    // Round-trip return leg finished: mark it on the parent onward ride so the
+    // app and admin reflect the completed return (mirrors the cancel sync, which
+    // only covered cancellation).
+    if (ride.legType === 'return' && ride.parentRideId) {
+      await Ride.updateOne({ _id: ride.parentRideId }, { $set: { returnStatus: 'completed' } }).catch((error) => {
+        console.error('Failed to sync parent returnStatus on return completion', String(ride._id), error?.message || error);
+      });
+    }
+
     try {
       walletUpdate = await settleCompletedRideWallet({ rideId: ride._id });
     } finally {
@@ -2631,6 +2761,22 @@ export const updateRideLifecycle = async ({
 
     await processCompletedRideReferralReward(ride);
     await processCompletedDriverReferralReward(ride);
+
+    // Round trip: the onward leg just completed. 'scheduled' return -> create + dispatch the
+    // linked return leg now (it dispatches at its scheduled time). 'on_demand' -> mark the ride
+    // awaiting the rider's "Pick me up". 'wait' stays a single ride. Best-effort: never 500 the
+    // driver's completion.
+    if (ride.tripMode === 'round_trip' && ride.legType === 'onward' && !ride.returnRideId) {
+      try {
+        if (ride.returnMode === 'scheduled') {
+          await createAndDispatchReturnLeg(ride);
+        } else if (ride.returnMode === 'on_demand') {
+          await Ride.updateOne({ _id: ride._id }, { $set: { returnStatus: 'awaiting_request' } });
+        }
+      } catch (error) {
+        console.error('Failed to set up round-trip return leg', String(ride._id), error?.message || error);
+      }
+    }
   }
 
   const populatedRide = await populateRideRealtime(ride._id);
@@ -2832,6 +2978,7 @@ export const submitRideBid = async ({ rideId, driverId, bidFare }) => {
   }
 
   assertDriverNotCancelBlocked(driver);
+  assertDriverNotSuspended(driver);
 
   const blockedDriverIds = await getDriverIdsBlockedByUpcomingScheduledRides([driverId]);
   if (blockedDriverIds.has(String(driverId))) {
