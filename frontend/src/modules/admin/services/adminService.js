@@ -74,6 +74,7 @@ export const adminService = {
   getDriver: (id) => api.get(`/admin/drivers/${id}`),
   createDriver: (driverData) => api.post('/admin/drivers', driverData),
   updateDriverStatus: (id, data) => api.patch(`/admin/drivers/${id}`, data),
+  setDriverSuspended: (id, data) => api.patch(`/admin/drivers/${id}/suspend`, data),
   updateDriverPassword: (id, password) => api.patch(`/admin/drivers/update-password/${id}`, { password }),
   deleteDriver: (id) => api.delete(`/admin/drivers/${id}`),
   getDriverDeleteRequests: () => api.get('/admin/drivers/delete-requests'),
@@ -227,6 +228,12 @@ export const adminService = {
   resolveSafetyAlert: (id, note = '') => api.patch(`/admin/safety/alerts/${id}/resolve`, { note }),
   getOngoingRides: ({ page = 1, limit = 10, tab = 'all', search = '' } = {}) =>
     api.get(`/admin/ongoing-rides?page=${page}&limit=${limit}&tab=${encodeURIComponent(tab)}&search=${encodeURIComponent(search)}`),
+  getRoundTripRides: ({ page = 1, limit = 10, tab = 'all', search = '' } = {}) =>
+    api.get(`/admin/round-trip-rides?page=${page}&limit=${limit}&tab=${encodeURIComponent(tab)}&search=${encodeURIComponent(search)}`),
+  // Round-trip master toggle lives in the 'customize' settings category
+  // (enable_outstation_round_trip); the apps read it from /users/bootstrap.
+  getCustomizationSettings: () => api.get('/admin/general-settings/customize'),
+  updateCustomizationSettings: (payload) => api.patch('/admin/general-settings/customize', payload),
   getRideRequests: ({ page = 1, limit = 10, tab = 'all', search = '' } = {}) =>
     api.get(`/admin/ride-requests?page=${page}&limit=${limit}&tab=${encodeURIComponent(tab)}&search=${encodeURIComponent(search)}`),
   listRideRequests: ({ page = 1, limit = 10, tab = 'all', search = '' } = {}) =>

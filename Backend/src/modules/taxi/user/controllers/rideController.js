@@ -11,6 +11,8 @@ import {
   acceptRideBidAssignment,
   attachAcceptSelfie,
   createRideRecord,
+  requestReturnLeg as requestReturnLegService,
+  cancelReturnRequest as cancelReturnRequestService,
   ensureRideParticipantAccess,
   getAllowedRidePaymentMethodsForPricing,
   getActiveRideForIdentity,
@@ -261,7 +263,7 @@ const razorpayRequest = async ({ method, path, body, keyId, keySecret }) => {
 };
 
 export const createRide = async (req, res) => {
-  const { pickup, drop, pickupAddress, dropAddress, fare, estimatedDistanceMeters, estimatedDurationMinutes, vehicleTypeId, vehicleTypeIds, vehicleIconType, vehicleIconUrl, paymentMethod, serviceType, tripMode, intercity, promo_code, zone_id, service_location_id, transport_type, scheduledAt, bookingMode, userMaxBidFare, bidStepAmount } =
+  const { pickup, drop, pickupAddress, dropAddress, fare, estimatedDistanceMeters, estimatedDurationMinutes, vehicleTypeId, vehicleTypeIds, vehicleIconType, vehicleIconUrl, paymentMethod, serviceType, tripMode, returnMode, returnScheduledAt, returnFare, intercity, promo_code, zone_id, service_location_id, transport_type, scheduledAt, bookingMode, userMaxBidFare, bidStepAmount } =
     req.body;
 
   if (!pickup || !drop) {
@@ -289,6 +291,9 @@ export const createRide = async (req, res) => {
     paymentMethod,
     serviceType,
     tripMode,
+    returnMode,
+    returnScheduledAt,
+    returnFare: Number(returnFare || 0),
     intercity,
     promo_code,
     zone_id,
@@ -320,6 +325,24 @@ export const createRide = async (req, res) => {
       },
     },
   });
+};
+
+// Rider taps "Pick me up" on a completed on-demand round trip: book + dispatch the return leg now.
+export const requestReturnLeg = async (req, res) => {
+  const returnRide = await requestReturnLegService({ rideId: req.params.rideId, userId: req.auth.sub });
+  res.status(201).json({
+    success: true,
+    data: {
+      ride: rawRideForAudience(returnRide, RIDE_AUDIENCE.USER),
+      realtime: { room: getRideRoom(returnRide._id), rideId: String(returnRide._id) },
+    },
+  });
+};
+
+// Rider cancels a return that has not been booked yet (no return leg exists).
+export const cancelReturnRequest = async (req, res) => {
+  const result = await cancelReturnRequestService({ rideId: req.params.rideId, userId: req.auth.sub });
+  res.json({ success: true, data: result });
 };
 
 export const getRideById = async (req, res) => {

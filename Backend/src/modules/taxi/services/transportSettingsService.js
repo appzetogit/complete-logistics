@@ -5,7 +5,29 @@ import { parseDriverRadiusConfig } from './driverRadius.js';
 
 const defaultTransportRideSettings = createDefaultBusinessSettings().transport_ride || {};
 const defaultBidRideSettings = createDefaultBusinessSettings().bid_ride || {};
+const defaultCustomizationSettings = createDefaultBusinessSettings().customization || {};
 const SETTINGS_CACHE_TTL_MS = 30_000;
+
+// Customization settings (incl. the round-trip rt_* rules). Cache key matches the admin PATCH
+// invalidation ('cache:settings:customization'), so an admin change applies within the TTL.
+export const getCustomizationSettings = async () => {
+  return getOrLoadCachedValue(
+    'cache:settings:customization',
+    {
+      ttlMs: SETTINGS_CACHE_TTL_MS,
+      load: async () => {
+        const businessSettings = await AdminBusinessSetting.findOne({ scope: 'default' })
+          .select('customization')
+          .lean();
+
+        return {
+          ...defaultCustomizationSettings,
+          ...(businessSettings?.customization || {}),
+        };
+      },
+    },
+  );
+};
 
 const toPositiveNumber = (value, fallback) => {
   const numericValue = Number(value);

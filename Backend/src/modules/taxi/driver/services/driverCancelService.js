@@ -76,6 +76,19 @@ export const assertDriverNotCancelBlocked = (driver, { now = new Date() } = {}) 
   }
 };
 
+// Admin-suspended driver: no going online, no accepting rides.
+export const assertDriverNotSuspended = (driver) => {
+  if (driver?.isSuspended) {
+    throw new ApiError(
+      403,
+      driver.suspendReason
+        ? `Your account has been suspended: ${driver.suspendReason}`
+        : 'Your account has been suspended. Please contact support.',
+      { code: 'DRIVER_SUSPENDED' },
+    );
+  }
+};
+
 /**
  * Counts one driver cancel and blocks the driver when the daily limit is hit.
  * Returns the resulting status.

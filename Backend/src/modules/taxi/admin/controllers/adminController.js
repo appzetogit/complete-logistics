@@ -554,6 +554,9 @@ export const updateDriver = asyncHandler(async (req, res) =>
 export const clearDriverCancelBlock = asyncHandler(async (req, res) =>
   ok(res, await adminService.clearDriverCancelBlockForAdmin(req.params.id, req.auth?.admin)),
 );
+export const setDriverSuspended = asyncHandler(async (req, res) =>
+  ok(res, await adminService.setDriverSuspendedForAdmin(req.params.id, req.body, req.auth?.admin)),
+);
 export const updateDriverPassword = asyncHandler(async (req, res) =>
   ok(
     res,
@@ -709,6 +712,9 @@ export const getDeliveries = asyncHandler(async (req, res) =>
 );
 export const getIntercityTrips = asyncHandler(async (req, res) =>
   ok(res, await adminService.listIntercityTrips(req.query)),
+);
+export const getRoundTripRides = asyncHandler(async (req, res) =>
+  ok(res, await adminService.listRoundTripRides(req.query)),
 );
 export const deleteOngoingRide = asyncHandler(async (req, res) =>
   ok(res, await adminService.deleteOngoingRide(req.params.id)),
