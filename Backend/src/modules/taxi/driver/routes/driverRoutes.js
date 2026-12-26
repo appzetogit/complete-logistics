@@ -56,6 +56,7 @@ import {
   getDriverNotifications,
   cancelDriverScheduledRide,
   getDriverScheduledRides,
+  goLiveDriverScheduledRide,
   getServiceCenterBookings,
   getServiceCenterBookingBiometrics,
   getServiceCenterStaffBiometrics,
@@ -355,6 +356,11 @@ driverRouter.get(
   "/scheduled-rides",
   authenticate(["driver"]),
   asyncHandler(getDriverScheduledRides),
+);
+driverRouter.post(
+  "/scheduled-rides/:rideId/go-live",
+  authenticate(["driver"]),
+  asyncHandler(goLiveDriverScheduledRide),
 );
 driverRouter.post(
   "/scheduled-rides/:rideId/cancel",

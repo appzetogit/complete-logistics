@@ -13,6 +13,8 @@ import { DriverLoginSession } from "../models/DriverLoginSession.js";
 import { WalletTransaction } from "../models/WalletTransaction.js";
 import { WithdrawalRequest } from "../../admin/models/WithdrawalRequest.js";
 import { Ride } from "../../user/models/Ride.js";
+import { goLiveScheduledRide } from "../../services/rideService.js";
+import { notifyScheduledRideStarted } from "../../services/dispatchService.js";
 import { BusBooking } from "../../user/models/BusBooking.js";
 import { BusSeatHold } from "../../user/models/BusSeatHold.js";
 import { Owner } from "../../admin/models/Owner.js";
@@ -2832,6 +2834,7 @@ const serializeDriverScheduledRide = (ride = {}, currentDriverId = "") => ({
   dropLocation: ride.dropLocation || null,
   dropAddress: ride.dropAddress || "",
   scheduledAt: ride.scheduledAt || null,
+  scheduledLiveAt: ride.scheduledLiveAt || null,
   parcel: ride.parcel || null,
   intercity: ride.intercity || null,
   driverId: ride.driverId ? String(ride.driverId) : null,
@@ -3293,20 +3296,16 @@ export const getDriverScheduledRides = async (req, res) => {
     ];
   }
 
+  const now = new Date();
+  const lateGrace = new Date(now.getTime() - 30 * 60 * 1000);
   const query = {
-    scheduledAt: { $ne: null, $gte: new Date() },
     $or: [
-      openScheduledRideQuery,
+      { ...openScheduledRideQuery, scheduledAt: { $ne: null, $gte: now } },
       {
         driverId: req.auth.sub,
+        scheduledAt: { $ne: null, $gte: lateGrace },
+        scheduledLiveAt: null,
         status: { $in: [RIDE_STATUS.SEARCHING, RIDE_STATUS.ACCEPTED] },
-        liveStatus: {
-          $in: [
-            RIDE_LIVE_STATUS.SEARCHING,
-            RIDE_LIVE_STATUS.ACCEPTED,
-            RIDE_LIVE_STATUS.ARRIVING,
-          ],
-        },
       },
     ],
   };
@@ -3331,6 +3330,7 @@ export const getDriverScheduledRides = async (req, res) => {
         "dropLocation",
         "dropAddress",
         "scheduledAt",
+        "scheduledLiveAt",
         "driverId",
         "parcel",
         "intercity",
@@ -3360,6 +3360,27 @@ export const getDriverScheduledRides = async (req, res) => {
         hasNextPage: safePage * safeLimit < totalCount,
         hasPrevPage: safePage > 1,
       },
+    },
+  });
+};
+
+export const goLiveDriverScheduledRide = async (req, res) => {
+  const rideId = toCleanString(req.params?.rideId);
+  if (!rideId) {
+    throw new ApiError(400, "Ride id is required");
+  }
+  const selfieUrl = toCleanString(req.body?.selfieUrl || "");
+  const ride = await goLiveScheduledRide({ rideId, driverId: req.auth.sub, selfieUrl });
+  await notifyScheduledRideStarted(ride);
+  res.json({
+    success: true,
+    message: "Scheduled ride is now live",
+    data: {
+      rideId: String(ride._id || ""),
+      status: ride.status,
+      liveStatus: ride.liveStatus,
+      scheduledAt: ride.scheduledAt || null,
+      scheduledLiveAt: ride.scheduledLiveAt || null,
     },
   });
 };

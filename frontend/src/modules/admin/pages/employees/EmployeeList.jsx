@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, Loader2, Pencil, Plus, Search, UserRound } from 'lucide-react';
+import { ChevronRight, Link2, Loader2, Pencil, Plus, Search, UserRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { adminService } from '../../services/adminService';
@@ -16,6 +16,24 @@ const EmployeeList = () => {
   const [refreshing, setRefreshing] = useState(false);
   const latestRequestId = useRef(0);
   const hasLoadedRef = useRef(false);
+
+  // Copy the employee's public self-view report link (/api/employee-report/<token>/view).
+  // Same-origin: the admin domain proxies /api to the backend, so window.location.origin works.
+  const copyShareLink = (employee) => {
+    if (!employee?.shareToken) {
+      toast.error('Link not ready yet — refresh the list and try again.');
+      return;
+    }
+    const url = `${window.location.origin}/api/employee-report/${employee.shareToken}/view`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).then(
+        () => toast.success('Report link copied'),
+        () => toast.error('Could not copy the link'),
+      );
+    } else {
+      toast.error('Clipboard not available in this browser');
+    }
+  };
 
   const loadEmployees = useCallback(async ({ nextPage = page, nextLimit = itemsPerPage, nextSearch = searchTerm } = {}) => {
     const requestId = latestRequestId.current + 1;
@@ -226,6 +244,15 @@ const EmployeeList = () => {
                     </td>
                     <td className="px-4 py-4 text-right">
                       <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => copyShareLink(employee)}
+                          title="Copy this employee's self-view report link"
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 transition-all hover:bg-slate-50"
+                        >
+                          <Link2 size={12} />
+                          Copy link
+                        </button>
                         <button
                           type="button"
                           onClick={() => navigate(`/admin/employees/${employee._id}`)}

@@ -301,6 +301,14 @@ const rideSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    scheduledLiveAt: {
+      type: Date,
+      default: null,
+    },
+    scheduledReminderSentAt: {
+      type: Date,
+      default: null,
+    },
     status: {
       type: String,
       enum: Object.values(RIDE_STATUS),

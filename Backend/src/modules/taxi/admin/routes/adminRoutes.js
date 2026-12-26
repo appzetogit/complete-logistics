@@ -98,6 +98,8 @@ import {
   getDashboardData,
   getDeliveries,
   getEmployee,
+  getEmployeePublicSummary,
+  viewEmployeeReport,
   getEmployees,
   getDriver,
   getDriverNeededDocument,
@@ -297,6 +299,12 @@ adminRouter.post('/admin/reset-password', otpVerifyRateLimit, resetPassword);
 
 // Public route for app branding/settings
 adminRouter.get('/admin/general-settings/:category', getGeneralSettingsCategory);
+
+// Public (no admin auth): employee self-view report, resolved by the unguessable
+// shareToken. NOT under /admin so the auth gate below never applies. Read-only.
+// JSON for programmatic use, /view for the employee-facing HTML page.
+adminRouter.get('/employee-report/:shareToken', getEmployeePublicSummary);
+adminRouter.get('/employee-report/:shareToken/view', viewEmployeeReport);
 
 adminRouter.use('/admin', authenticate(['admin']));
 adminRouter.get('/admin/push/status', getPushDiagnostics);
