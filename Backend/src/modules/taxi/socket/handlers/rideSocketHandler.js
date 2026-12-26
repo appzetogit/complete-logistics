@@ -263,4 +263,27 @@ export const registerRideSocketHandlers = ({ io, socket, onAsync }) => {
       });
     }),
   );
+
+  // A driver who pre-accepted a scheduled ride taps "Start trip" near pickup time.
+  // No lifecycle change (the ride is already ACCEPTED) — this only tells the rider
+  // to leave the scheduled-waiting screen and go live, so live tracking starts
+  // exactly when the driver begins, not at pre-accept and not on a clock.
+  socket.on(
+    SOCKET_EVENTS.RIDE_SCHEDULED_GO_LIVE,
+    onAsync(socket, async ({ rideId }) => {
+      if (socket.auth.role !== 'driver') {
+        throw new Error('Only drivers can start a scheduled ride');
+      }
+      if (!rideId) {
+        throw new Error('rideId is required');
+      }
+      const ride = await authorizeRideRoomAccess({ socket, rideId });
+      if (String(ride.driverId || '') !== String(socket.auth.sub)) {
+        throw new Error('Driver is not assigned to this ride');
+      }
+      io.to(getRideRoom(rideId)).emit(SOCKET_EVENTS.RIDE_SCHEDULED_STARTED, {
+        rideId: String(ride._id),
+      });
+    }),
+  );
 };

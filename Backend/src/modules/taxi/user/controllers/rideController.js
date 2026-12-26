@@ -16,6 +16,7 @@ import {
   ensureRideParticipantAccess,
   getAllowedRidePaymentMethodsForPricing,
   getActiveRideForIdentity,
+  getScheduledRidesForUser,
   getRideDetails,
   getRideRoom,
   increaseRideBidCeiling,
@@ -390,6 +391,11 @@ export const getRideCancelPreview = async (req, res) => {
     success: true,
     data: { rideId: String(ride._id), ...(await previewUserCancellation(ride)) },
   });
+};
+
+export const getMyScheduledRides = async (req, res) => {
+  const results = await getScheduledRidesForUser({ userId: req.auth.sub });
+  res.json({ success: true, data: { results } });
 };
 
 export const getMyActiveRide = async (req, res) => {

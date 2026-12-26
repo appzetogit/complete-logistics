@@ -22,11 +22,12 @@ import {
   emitOpenRideOffersToDriver,
   notifyRideAccepted,
   notifyRideBidUpdated,
+  notifyScheduledRideStarted,
   setSocketServer,
   startDispatchFlow,
 } from '../services/dispatchService.js';
 import { findZoneByPickup } from '../services/matchingService.js';
-import { acceptRideAssignment, createRideRecord, getRideRoom, submitRideBid } from '../services/rideService.js';
+import { acceptRideAssignment, createRideRecord, getRideRoom, goLiveScheduledRide, submitRideBid } from '../services/rideService.js';
 import { SOCKET_EVENTS } from './events.js';
 import { registerRideSocketHandlers } from './handlers/rideSocketHandler.js';
 import { authorizeRideRoomAccess } from './middleware/rideRoomAuth.js';
@@ -351,8 +352,10 @@ export const configureTaxiSocketServer = async (httpServer) => {
         room: getRideRoom(ride._id),
         status: ride.status,
         liveStatus: ride.liveStatus,
+        scheduledAt: ride.scheduledAt || null,
+        scheduledLiveAt: ride.scheduledLiveAt || null,
         acceptedAt: ride.acceptedAt,
-        acceptSelfieRequired: !ride.acceptSelfie?.imageUrl,
+        acceptSelfieRequired: !ride.acceptSelfie?.imageUrl && !(ride.scheduledAt && !ride.scheduledLiveAt),
       };
       reply({ ok: true, ...acceptedPayload });
       socket.emit('rideAccepted', acceptedPayload);
@@ -365,6 +368,34 @@ export const configureTaxiSocketServer = async (httpServer) => {
       notifyRideAccepted(ride).catch((error) => {
         console.error('Failed to notify the rider about an accepted ride', String(ride._id), error?.message || error);
       });
+    });
+
+    socket.on(SOCKET_EVENTS.RIDE_SCHEDULED_GO_LIVE, async (payload = {}, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      const { rideId, selfieUrl } = payload || {};
+      if (identity.role !== 'driver' || !rideId) {
+        reply({ ok: false, code: 'NOT_ALLOWED' });
+        return;
+      }
+      try {
+        const safeSelfieUrl = String(selfieUrl || '').trim();
+        const ride = await goLiveScheduledRide({ rideId, driverId: identity.sub, selfieUrl: safeSelfieUrl });
+        joinRideRoom(socket, ride._id);
+        await notifyScheduledRideStarted(ride);
+        reply({
+          ok: true,
+          rideId: String(ride._id),
+          room: getRideRoom(ride._id),
+          status: ride.status,
+          liveStatus: ride.liveStatus,
+          scheduledAt: ride.scheduledAt || null,
+          scheduledLiveAt: ride.scheduledLiveAt || null,
+        });
+      } catch (error) {
+        const message = error?.message || 'Could not start scheduled ride';
+        socket.emit('errorMessage', { message, code: 'SCHEDULED_GO_LIVE_FAILED' });
+        reply({ ok: false, reason: message });
+      }
     });
 
     socket.on(

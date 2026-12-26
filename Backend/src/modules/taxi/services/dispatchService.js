@@ -286,6 +286,34 @@ const matchDispatchDrivers = async ({
   return result;
 };
 
+// How many eligible drivers are currently in range for a ride. Used to drive the
+// rider's "X of Y captains didn't accept" line while a ride sits in the OPEN POOL:
+// the alert-wave emit (see dispatchAttempt) sends the count only during active
+// waves, so an open-pool-only ride (parked at booking, or seen by a driver who
+// came online later) never set totalPoolDrivers and the count stayed hidden.
+// Non-fatal: any failure returns 0 so the caller's emit still goes out.
+const countEligiblePoolDrivers = async (ride, radius = null) => {
+  try {
+    if (!ride?.pickupLocation?.coordinates) return 0;
+    // Prefer the caller's live wave radius (grows 5->15km across attempts) so the
+    // rider's "N captains" count widens with the search; fall back to the flat
+    // base radius for non-wave paths (e.g. an open-pool ride with no active wave).
+    let effectiveRadius = Number(radius) > 0 ? Number(radius) : 0;
+    if (!effectiveRadius) {
+      const cfg = await resolveTransportDispatchConfig();
+      effectiveRadius = Number(cfg?.maxDistanceMeters) || Number(cfg?.baseDistanceMeters) || 5000;
+    }
+    const { drivers } = await matchDispatchDrivers({
+      ride,
+      radius: effectiveRadius,
+      dispatchVehicleTypeIds: getDispatchVehicleTypeIds(ride),
+    });
+    return Array.isArray(drivers) ? drivers.length : 0;
+  } catch {
+    return 0;
+  }
+};
+
 const applyUserWalletAdjustment = async ({
   userId,
   amount,
@@ -788,23 +816,25 @@ const clearDispatchTimer = (rideId) => {
   }
 };
 
-const clearScheduledDispatchTimer = (rideId) => {
+const clearScheduledDispatchTimer = (rideId, { keepReminder = false } = {}) => {
   const key = String(rideId);
   const timer = scheduledDispatchTimers.get(key);
   if (timer) {
     clearTimeout(timer);
     scheduledDispatchTimers.delete(key);
   }
-  const reminderTimer = scheduledReminderTimers.get(key);
-  if (reminderTimer) {
-    clearTimeout(reminderTimer);
-    scheduledReminderTimers.delete(key);
+  if (!keepReminder) {
+    const reminderTimer = scheduledReminderTimers.get(key);
+    if (reminderTimer) {
+      clearTimeout(reminderTimer);
+      scheduledReminderTimers.delete(key);
+    }
   }
 };
 
-export const stopDispatchFlow = (rideId, { releaseLease = true } = {}) => {
+export const stopDispatchFlow = (rideId, { releaseLease = true, keepReminder = false } = {}) => {
   clearDispatchTimer(rideId);
-  clearScheduledDispatchTimer(rideId);
+  clearScheduledDispatchTimer(rideId, { keepReminder });
   stopDispatchLeaseRefresh(rideId);
   activeDispatches.delete(String(rideId));
 
@@ -1176,6 +1206,8 @@ export const getOpenPoolRidesForDriver = async (driverId) => {
     status: RIDE_STATUS.SEARCHING,
     openPoolExpiresAt: { $gt: new Date() },
     'goodsAdvance.status': { $ne: 'pending' },
+    // A driver who rejected the pool ride should not keep seeing it in the list.
+    'dispatchTracking.rejectedDriverIds': { $ne: safeDriverId },
     $or: [{ driverId: null }, { driverId: { $exists: false } }],
   })
     .sort({ openPoolExpiresAt: 1 })
@@ -1227,12 +1259,26 @@ export const markDriverRejectedFromDispatch = async (rideId, driverId) => {
 
   // Live-tick the rider's "X of Y captains didn't accept" counter on each rejection — broadcast
   // waves can be seconds apart, so without this the count would look frozen between waves.
-  const ride = await Ride.findById(rideId).select('userId status').lean();
+  // Carry totalPoolDrivers too so the count shows for open-pool rides (where no alert-wave
+  // emit ever set it): a reject from the Available Rides pool now reveals the "X of Y" line.
+  const ride = await Ride.findById(rideId)
+    .select('userId status serviceType transport_type pickupLocation vehicleTypeId dispatchVehicleTypeIds service_location_id dispatchTracking')
+    .lean();
   if (ride?.userId) {
+    // Count at the CURRENT wave radius (grows 5->15km), not the flat base — else this
+    // per-reject tick would snap the "X of Y" count back to the 5km number between waves.
+    const dispatchConfig = await resolveTransportDispatchConfig();
+    const radius = getAttemptRadiusMeters(
+      dispatchConfig.baseDistanceMeters || dispatchConfig.maxDistanceMeters,
+      state.radiusIndex,
+    );
+    const totalPoolDrivers = await countEligiblePoolDrivers(ride, radius);
     emitToRoom(getUserRoom(ride.userId), 'rideSearchUpdate', {
       rideId: String(rideId),
       status: ride.status,
       rejectedDrivers: rejectedDriverIds.length,
+      totalNotifiedDrivers: (ride.dispatchTracking?.notifiedDriverIds || []).length,
+      totalPoolDrivers,
     });
   }
 };
@@ -1280,11 +1326,25 @@ const moveRideToOpenPool = async (rideId, settings, { durationMs = null, closeOf
   }
 
   // Keep the rider in "searching" — do NOT send rideCancelled (that happens only at expiry).
+  // Include the captain counts so the "X of Y captains" line works while the ride is pooled
+  // (the alert-wave emit fires only during active waves; a pooled ride had no count source).
+  const tracking = ride.dispatchTracking || {};
+  // Count at the wave radius the ride reached (radiusIndex), so a pooled ride's count
+  // agrees with the live reject ticks; just-pooled at booking (index 0) => base radius.
+  const dispatchConfig = await resolveTransportDispatchConfig();
+  const poolRadius = getAttemptRadiusMeters(
+    dispatchConfig.baseDistanceMeters || dispatchConfig.maxDistanceMeters,
+    getDispatchState(ride._id).radiusIndex,
+  );
+  const totalPoolDrivers = await countEligiblePoolDrivers(ride, poolRadius);
   emitToRoom(getUserRoom(ride.userId), 'rideSearchUpdate', {
     rideId: String(ride._id),
     status: ride.status,
     openPool: true,
     openPoolExpiresAt: expiresAt.toISOString(),
+    totalPoolDrivers,
+    totalNotifiedDrivers: (tracking.notifiedDriverIds || []).length,
+    rejectedDrivers: (tracking.rejectedDriverIds || []).length,
   });
 
   return true;
@@ -2114,19 +2174,97 @@ const sendScheduledLegReminder = async (rideId) => {
     return;
   }
   const isReturn = ride.legType === 'return';
+  const reminderTitle = isReturn ? 'Return pickup soon' : 'Scheduled trip soon';
+  const reminderBody = ride.pickupAddress
+    ? `Pickup in ~15 min at ${ride.pickupAddress}`
+    : 'Your scheduled pickup is in about 15 minutes.';
+  const reminderData = {
+    type: 'scheduled_reminder',
+    rideId: String(ride._id),
+    legType: ride.legType || '',
+    title: reminderTitle,
+    body: reminderBody,
+    pickupAddress: ride.pickupAddress || '',
+    scheduledAt: ride.scheduledAt ? new Date(ride.scheduledAt).toISOString() : '',
+  };
   sendPushNotificationToEntities({
     driverIds: [String(ride.driverId)],
-    userIds: [String(ride.userId)],
-    title: isReturn ? 'Return pickup soon' : 'Scheduled trip soon',
-    body: ride.pickupAddress
-      ? `Pickup in ~15 min at ${ride.pickupAddress}`
-      : 'Your scheduled pickup is in about 15 minutes.',
-    collapseKey: `ride_reminder_${String(ride._id)}`,
-    data: { type: 'scheduled_reminder', rideId: String(ride._id), legType: ride.legType || '' },
+    title: reminderTitle,
+    body: reminderBody,
+    dataOnly: true,
+    collapseKey: `ride_reminder_driver_${String(ride._id)}`,
+    data: reminderData,
   }).catch((error) => {
-    console.error('Failed to send scheduled ride reminder', String(rideId), error?.message || error);
+    console.error('Failed to send driver scheduled ride reminder', String(rideId), error?.message || error);
+  });
+  sendPushNotificationToEntities({
+    userIds: [String(ride.userId)],
+    title: reminderTitle,
+    body: reminderBody,
+    collapseKey: `ride_reminder_user_${String(ride._id)}`,
+    data: reminderData,
+  }).catch((error) => {
+    console.error('Failed to send user scheduled ride reminder', String(rideId), error?.message || error);
+  });
+  await Ride.updateOne({ _id: ride._id }, { $set: { scheduledReminderSentAt: new Date() } }).catch(() => null);
+  // Live socket alert (in addition to the push) so a driver with the app open gets a
+  // ringing, must-acknowledge reminder — a push alone is easy to miss.
+  emitToRoom(getDriverRoom(ride.driverId), 'scheduledRideReminder', {
+    rideId: String(ride._id),
+    pickupAddress: ride.pickupAddress || '',
+    scheduledAt: ride.scheduledAt || null,
+    legType: ride.legType || '',
   });
 };
+
+export const notifyScheduledRideStarted = async (ride) => {
+  if (!ride?._id) return;
+  const serializedUser = serializeRideRealtime(ride, { audience: RIDE_AUDIENCE.USER });
+  const serializedDriver = serializeRideRealtime(ride, { audience: RIDE_AUDIENCE.DRIVER });
+  const payload = {
+    rideId: String(ride._id),
+    room: getRideRoom(ride._id),
+    status: ride.status,
+    liveStatus: ride.liveStatus,
+    scheduledAt: ride.scheduledAt || null,
+    scheduledLiveAt: ride.scheduledLiveAt || null,
+  };
+  emitToRoom(getUserRoom(ride.userId?._id || ride.userId), 'ride:scheduled:started', payload);
+  emitToRoom(getRideRoom(ride._id), 'ride:scheduled:started', payload);
+  emitToRoom(getUserRoom(ride.userId?._id || ride.userId), SOCKET_EVENTS.RIDE_STATE, serializedUser);
+  if (ride.driverId) {
+    emitToRoom(getDriverRoom(ride.driverId?._id || ride.driverId), SOCKET_EVENTS.RIDE_STATE, serializedDriver);
+  }
+  sendPushNotificationToEntities({
+    userIds: [String(ride.userId?._id || ride.userId)],
+    title: 'Driver is on the way',
+    body: 'Your driver has started your scheduled ride.',
+    collapseKey: `ride_started_${String(ride._id)}`,
+    data: { type: 'scheduled_started', rideId: String(ride._id) },
+  }).catch(() => null);
+};
+
+// Sweep every 60s so reminders still fire even if the server restarted after booking.
+setInterval(() => {
+  const now = Date.now();
+  const horizon = new Date(now + SCHEDULED_REMINDER_LEAD_MS);
+  Ride.find({
+    scheduledAt: { $ne: null, $lte: horizon, $gte: new Date(now - 5 * 60 * 1000) },
+    scheduledLiveAt: null,
+    scheduledReminderSentAt: null,
+    driverId: { $ne: null },
+    status: RIDE_STATUS.ACCEPTED,
+  })
+    .select('_id')
+    .limit(20)
+    .lean()
+    .then((rows) => {
+      for (const row of rows) {
+        sendScheduledLegReminder(row._id).catch(() => null);
+      }
+    })
+    .catch(() => null);
+}, 60 * 1000);
 
 export const startDispatchFlow = async (ride, { forceRestart = false } = {}) => {
   if (!ride?._id) {
@@ -2153,7 +2291,7 @@ export const startDispatchFlow = async (ride, { forceRestart = false } = {}) => 
   const bookingMode = String(ride?.bookingMode || 'normal').trim().toLowerCase();
   const shouldDispatchImmediately = bookingMode === 'bidding';
 
-  if (!shouldDispatchImmediately && scheduledAt && Number.isFinite(delayMs) && delayMs > 0) {
+  if (!shouldDispatchImmediately && scheduledAt && Number.isFinite(delayMs) && delayMs > SCHEDULED_REMINDER_LEAD_MS) {
     const rideId = String(ride._id);
     const timer = setTimeout(() => {
       scheduledDispatchTimers.delete(rideId);
@@ -2499,7 +2637,12 @@ export const notifyRideAccepted = async (ride) => {
   const state = getDispatchState(ride._id);
   const tracked = await Ride.findById(ride._id).select('dispatchTracking.notifiedDriverIds').lean().catch(() => null);
   const offeredDriverIds = offeredDriverIdsFor(tracked, state);
-  stopDispatchFlow(ride._id);
+  const keepReminder = Boolean(
+    ride?.scheduledAt &&
+    !ride?.scheduledLiveAt &&
+    new Date(ride.scheduledAt).getTime() > Date.now(),
+  );
+  stopDispatchFlow(ride._id, { keepReminder });
   await persistDispatchTrackingProgress({ rideId: ride._id, reset: true }).catch(() => null);
 
   // Once one driver wins the race, the rider is updated and the rest are told to stop.
@@ -2519,6 +2662,8 @@ export const notifyRideAccepted = async (ride) => {
     serviceType: populatedRide.serviceType || 'ride',
     status: populatedRide.status,
     liveStatus: populatedRide.liveStatus,
+    scheduledAt: populatedRide.scheduledAt || null,
+    scheduledLiveAt: populatedRide.scheduledLiveAt || null,
     otp: populatedRide.otp || '',
     vehicleIconType: populatedRide.vehicleIconType || '',
     vehicleIconUrl: populatedRide.vehicleIconUrl || '',
@@ -2533,6 +2678,8 @@ export const notifyRideAccepted = async (ride) => {
     serviceType: populatedRide.serviceType || 'ride',
     status: populatedRide.status,
     liveStatus: populatedRide.liveStatus,
+    scheduledAt: populatedRide.scheduledAt || null,
+    scheduledLiveAt: populatedRide.scheduledLiveAt || null,
     // isPaid, amountToCollect, canPayOnline... like every other ride payload
     ...serializeRidePaymentState(populatedRide),
     fare: populatedRide.fare,

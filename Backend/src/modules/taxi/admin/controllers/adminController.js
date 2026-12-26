@@ -389,6 +389,78 @@ export const updateEmployee = asyncHandler(async (req, res) =>
 export const getEmployee = asyncHandler(async (req, res) =>
   ok(res, await adminService.getEmployeeById(req.params.id, req.auth?.admin)),
 );
+
+// Public (no admin auth): employee self-view report resolved by shareToken.
+export const getEmployeePublicSummary = asyncHandler(async (req, res) =>
+  ok(res, await adminService.getEmployeePublicSummary(req.params.shareToken)),
+);
+
+// Escape user-supplied text before putting it in HTML (names come from users).
+const escapeHtml = (value = '') =>
+  String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const renderEmployeeReportHtml = (data) => {
+  const fmtDate = (d) => {
+    if (!d) return '';
+    try {
+      return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    } catch {
+      return '';
+    }
+  };
+  const rows = (data.users || [])
+    .map(
+      (u, i) =>
+        `<tr><td class="n">${i + 1}</td><td>${escapeHtml(u.name)}</td><td class="d">${escapeHtml(fmtDate(u.createdAt))}</td></tr>`,
+    )
+    .join('');
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Added Users</title>
+<style>
+  :root{--p:#f5a623;--ink:#1a1a1a;--mut:#6b7280;--bg:#f7f8fa;--card:#fff;--line:#eef1f5}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;padding:16px}
+  .wrap{max-width:560px;margin:0 auto}
+  .hd{padding:20px 4px 8px} .hd h1{font-size:20px;margin:0 0 2px} .hd p{margin:0;color:var(--mut);font-size:13px}
+  .cards{display:flex;gap:12px;margin:14px 0}
+  .card{flex:1;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;text-align:center}
+  .card .num{font-size:32px;font-weight:800;color:var(--p);line-height:1} .card .lbl{font-size:12px;color:var(--mut);margin-top:6px}
+  .sec{font-size:13px;font-weight:700;color:var(--mut);margin:18px 4px 8px;text-transform:uppercase;letter-spacing:.04em}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  td{padding:12px 14px;border-bottom:1px solid var(--line);font-size:14px} tr:last-child td{border-bottom:0}
+  td.n{color:var(--mut);width:34px} td.d{color:var(--mut);text-align:right;white-space:nowrap;font-size:13px}
+  .empty{padding:24px;text-align:center;color:var(--mut)} .ft{text-align:center;color:var(--mut);font-size:11px;margin:18px 0}
+</style></head>
+<body><div class="wrap">
+  <div class="hd"><h1>Hi, ${escapeHtml(data.employee.name)} 👋</h1><p>Code: ${escapeHtml(data.employee.employeeCode)}</p></div>
+  <div class="cards">
+    <div class="card"><div class="num">${Number(data.totalUsers || 0)}</div><div class="lbl">Users added</div></div>
+    <div class="card"><div class="num">${Number(data.totalDrivers || 0)}</div><div class="lbl">Drivers added</div></div>
+  </div>
+  <div class="sec">Users you added</div>
+  ${rows ? `<table>${rows}</table>` : '<div class="empty">No users yet.</div>'}
+  <div class="ft">Live count · refresh to update</div>
+</div></body></html>`;
+};
+
+// Public HTML page for the employee self-view link (opens in any browser, no login).
+export const viewEmployeeReport = asyncHandler(async (req, res) => {
+  res.set('Content-Type', 'text/html; charset=utf-8');
+  res.set('Cache-Control', 'no-store');
+  try {
+    const data = await adminService.getEmployeePublicSummary(req.params.shareToken);
+    res.send(renderEmployeeReportHtml(data));
+  } catch {
+    res
+      .status(404)
+      .send('<!DOCTYPE html><meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:40px;color:#6b7280">This report link is invalid or has been disabled.</body>');
+  }
+});
 export const deleteUser = asyncHandler(async (req, res) => {
   await adminService.deleteUser(req.params.id);
   ok(res, { deleted: true });

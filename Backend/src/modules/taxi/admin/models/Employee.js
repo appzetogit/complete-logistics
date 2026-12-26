@@ -40,6 +40,15 @@ const employeeSchema = new mongoose.Schema(
       default: null,
       min: 0,
     },
+    // Unguessable token for the employee's public self-view link (/e/<shareToken>).
+    // Lets an employee see their own acquired-user count without an admin login.
+    shareToken: {
+      type: String,
+      default: null,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
   },
   { timestamps: true },
 );

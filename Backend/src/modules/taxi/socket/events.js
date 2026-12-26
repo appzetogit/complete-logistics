@@ -11,4 +11,8 @@ export const SOCKET_EVENTS = Object.freeze({
   RIDE_DRIVER_ROUTE_UPDATED: 'ride:driver-route:updated',
   RIDE_MESSAGE_SEND: 'ride:message:send',
   RIDE_MESSAGE_NEW: 'ride:message:new',
+  // A driver who pre-accepted a scheduled ride taps "Start trip": relayed to the
+  // ride room so the rider leaves the scheduled-waiting screen and goes live.
+  RIDE_SCHEDULED_GO_LIVE: 'ride:scheduled:go-live',
+  RIDE_SCHEDULED_STARTED: 'ride:scheduled:started',
 });

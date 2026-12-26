@@ -1792,6 +1792,9 @@ const parseManualCount = (value, label) => {
   return number;
 };
 
+// Random, unguessable token (144-bit) for an employee's public self-view link.
+const generateEmployeeShareToken = () => randomBytes(18).toString('base64url');
+
 const serializeEmployee = (employee, stats = {}) => {
   const autoUsers = Number(stats.totalUsers || 0);
   const autoDrivers = Number(stats.totalDrivers || 0);
@@ -1818,6 +1821,7 @@ const serializeEmployee = (employee, stats = {}) => {
     totalUsersAcquired: totalUsers,
     totalDriversAcquired: totalDrivers,
     totalAcquired: totalUsers + totalDrivers,
+    shareToken: employee.shareToken || '',
     createdAt: employee.createdAt || null,
     updatedAt: employee.updatedAt || null,
   };
@@ -6916,6 +6920,18 @@ export const listEmployees = async ({ page = 1, limit = 50, search = '' } = {}, 
     Employee.countDocuments(query),
   ]);
 
+  // Lazy backfill: employees created before the share-link feature have no token.
+  // Mint one on first admin view so a copyable self-view link exists for everyone.
+  await Promise.all(
+    employees
+      .filter((employee) => !employee.shareToken)
+      .map(async (employee) => {
+        const shareToken = generateEmployeeShareToken();
+        await Employee.updateOne({ _id: employee._id }, { $set: { shareToken } });
+        employee.shareToken = shareToken;
+      }),
+  );
+
   const employeeIds = employees.map((employee) => employee._id);
   const [userCounts, driverCounts] = await Promise.all([
     employeeIds.length
@@ -6993,9 +7009,52 @@ export const createEmployee = async (payload = {}, currentAdmin = null) => {
     notes,
     manualUsersCount,
     manualDriversCount,
+    shareToken: generateEmployeeShareToken(),
   });
 
   return serializeEmployee(employee.toObject());
+};
+
+// Public (no admin auth) summary for the employee self-view link (/e/<shareToken>).
+// Trimmed payload: counts + acquired-user names/dates only — NO phone/email of the
+// acquired users on a shareable URL. Resolves only by the unguessable shareToken.
+export const getEmployeePublicSummary = async (shareToken) => {
+  const token = String(shareToken || '').trim();
+  if (!token) {
+    throw new ApiError(404, 'Report link not found');
+  }
+
+  const employee = await Employee.findOne({ shareToken: token, active: true }).lean();
+  if (!employee) {
+    throw new ApiError(404, 'Report link not found or has been disabled');
+  }
+
+  const [autoUsers, autoDrivers, users] = await Promise.all([
+    User.countDocuments({ acquiredByEmployeeId: employee._id }),
+    Driver.countDocuments({ acquiredByEmployeeId: employee._id }),
+    User.find({ acquiredByEmployeeId: employee._id })
+      .select('name createdAt')
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean(),
+  ]);
+
+  const manualUsers = hasManualCount(employee.manualUsersCount) ? Number(employee.manualUsersCount) : 0;
+  const manualDrivers = hasManualCount(employee.manualDriversCount) ? Number(employee.manualDriversCount) : 0;
+
+  return {
+    employee: {
+      name: employee.name || '',
+      employeeCode: employee.employeeCode || '',
+    },
+    totalUsers: autoUsers + manualUsers,
+    totalDrivers: autoDrivers + manualDrivers,
+    // Live in-app signups only (the manual baseline count has no per-row detail).
+    users: users.map((user) => ({
+      name: user.name || 'User',
+      createdAt: user.createdAt || null,
+    })),
+  };
 };
 
 export const updateEmployee = async (id, payload = {}, currentAdmin = null) => {

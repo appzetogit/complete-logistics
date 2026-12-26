@@ -1,4 +1,5 @@
 import { tagRideArea } from './serviceAreaService.js';
+import { findZoneByPickup } from './matchingService.js';
 import mongoose from 'mongoose';
 import { isDataUrl } from '../../../utils/localImageStore.js';
 import { ApiError } from '../../../utils/ApiError.js';
@@ -448,6 +449,7 @@ const normalizeScheduledAt = (value) => {
 export const DRIVER_SCHEDULE_LOCK_WINDOW_MS = 30 * 60 * 1000;
 const DRIVER_SCHEDULE_MIN_DURATION_MINUTES = 30;
 const DRIVER_SCHEDULE_TURNOVER_BUFFER_MS = 15 * 60 * 1000;
+export const SCHEDULED_GO_LIVE_WINDOW_MS = 15 * 60 * 1000;
 
 const getScheduledRideTimestamp = (ride = {}) => {
   const scheduledAt = ride?.scheduledAt ? new Date(ride.scheduledAt) : null;
@@ -458,6 +460,14 @@ const getScheduledRideTimestamp = (ride = {}) => {
 export const isRideScheduledForFuture = (ride = {}, referenceTime = new Date()) => {
   const scheduledTime = getScheduledRideTimestamp(ride);
   return Number.isFinite(scheduledTime) && scheduledTime > new Date(referenceTime).getTime();
+};
+
+export const isRideScheduledPendingGoLive = (ride = {}) => {
+  const scheduledTime = getScheduledRideTimestamp(ride);
+  if (!Number.isFinite(scheduledTime)) return false;
+  if (ride?.scheduledLiveAt) return false;
+  if ([RIDE_STATUS.ONGOING, RIDE_STATUS.COMPLETED, RIDE_STATUS.CANCELLED].includes(ride?.status)) return false;
+  return true;
 };
 
 const getScheduledRideCommitmentWindow = (ride = {}) => {
@@ -1081,14 +1091,28 @@ export const createRideRecord = async ({
     primaryVehicle?.name,
   ].map((value) => String(value || '').trim()).find(Boolean) || '';
   const normalizedTransportType = normalizeRideTransportType(transport_type);
-  const resolvedZoneId =
+  let resolvedZoneId =
     zone_id && mongoose.Types.ObjectId.isValid(zone_id)
       ? new mongoose.Types.ObjectId(zone_id)
       : null;
-  const resolvedServiceLocationId =
+  let resolvedServiceLocationId =
     service_location_id && mongoose.Types.ObjectId.isValid(service_location_id)
       ? new mongoose.Types.ObjectId(service_location_id)
       : null;
+  // The rider app derives service_location/zone only from the pricing rule, and all pricing is
+  // global ("All Zones / India") with no service_location — so it sends neither, and every ride
+  // was saved area-less: invisible to drivers (scheduled list, open-pool) and to promos, which
+  // need it. Resolve them from the pickup's zone here (the zone carries its service_location_id).
+  // Pricing below stays correct: resolveSetPriceForRide falls back to the global rule.
+  if (!resolvedServiceLocationId || !resolvedZoneId) {
+    const zone = await findZoneByPickup(pickupCoords).catch(() => null);
+    if (zone) {
+      if (!resolvedZoneId) resolvedZoneId = zone._id;
+      if (!resolvedServiceLocationId && zone.service_location_id) {
+        resolvedServiceLocationId = new mongoose.Types.ObjectId(zone.service_location_id);
+      }
+    }
+  }
   // A goods booking passes the delivery Set Price that priced it, so commission and payment methods come from
   // the same rule as the fare (never a 'both' row or the vehicle type).
   const { pricingRule, allowedPaymentMethods } = setPriceRule
@@ -1183,6 +1207,12 @@ export const createRideRecord = async ({
 
   const promoCode = typeof promo_code === 'string' ? promo_code.trim() : '';
   const normalizedScheduledAt = normalizeScheduledAt(scheduledAt);
+  if (normalizedScheduledAt && normalizedScheduledAt.getTime() < Date.now() - 60 * 1000) {
+    throw new ApiError(400, 'Scheduled pickup time must be in the future');
+  }
+  const initialScheduledLiveAt = normalizedScheduledAt
+    ? (normalizedScheduledAt.getTime() - Date.now() <= SCHEDULED_GO_LIVE_WINDOW_MS ? new Date() : null)
+    : null;
   // Round-trip leg setup. A round trip = two linked rides. 'wait' stays a single ride
   // (driver waits at the destination, case 1); 'scheduled'/'on_demand' make this the
   // ONWARD leg, and a linked return leg is created when it completes.
@@ -1349,12 +1379,15 @@ export const createRideRecord = async ({
       parcel: normalizeParcelPayload(parcel),
       intercity: normalizeIntercityPayload(intercity),
       scheduledAt: normalizedScheduledAt,
+      scheduledLiveAt: initialScheduledLiveAt,
       status: RIDE_STATUS.SEARCHING,
       liveStatus: RIDE_LIVE_STATUS.SEARCHING,
     });
 
-    user.currentRideId = ride._id;
-    await user.save();
+    if (!normalizedScheduledAt || initialScheduledLiveAt) {
+      user.currentRideId = ride._id;
+      await user.save();
+    }
     await syncDeliveryWithRide(ride);
 
     return ride;
@@ -1414,6 +1447,7 @@ export const createRideRecord = async ({
             parcel: normalizeParcelPayload(parcel),
             intercity: normalizeIntercityPayload(intercity),
             scheduledAt: normalizedScheduledAt,
+            scheduledLiveAt: initialScheduledLiveAt,
             status: RIDE_STATUS.SEARCHING,
             liveStatus: RIDE_LIVE_STATUS.SEARCHING,
           },
@@ -1423,8 +1457,10 @@ export const createRideRecord = async ({
 
       const rideDoc = ride[0];
 
-      user.currentRideId = rideDoc._id;
-      await user.save({ session });
+      if (!normalizedScheduledAt || initialScheduledLiveAt) {
+        user.currentRideId = rideDoc._id;
+        await user.save({ session });
+      }
 
       await applyPromoToRideInTransaction({
         session,
@@ -1871,6 +1907,7 @@ export const serializeRideRealtime = (ride, { audience = RIDE_AUDIENCE.USER } = 
   dropLocation: ride.dropLocation,
   dropAddress: ride.dropAddress || '',
   scheduledAt: ride.scheduledAt || null,
+  scheduledLiveAt: ride.scheduledLiveAt || null,
   acceptedAt: ride.acceptedAt,
   ...(audience !== RIDE_AUDIENCE.USER
     ? {
@@ -1880,10 +1917,11 @@ export const serializeRideRealtime = (ride, { audience = RIDE_AUDIENCE.USER } = 
               capturedAt: ride.acceptSelfie.capturedAt || null,
             }
           : null,
-        // The driver still owes the accept selfie (scheduled and bid rides included).
+        // Defer accept selfie for future scheduled rides until the driver goes live.
         acceptSelfieRequired: Boolean(ride.driverId)
           && [RIDE_STATUS.ACCEPTED, RIDE_STATUS.ONGOING].includes(ride.status)
-          && !ride.acceptSelfie?.imageUrl,
+          && !ride.acceptSelfie?.imageUrl
+          && !isRideScheduledPendingGoLive(ride),
       }
     : {}),
   arrivedAt: ride.arrivedAt,
@@ -1939,7 +1977,11 @@ export const getActiveRideForIdentity = async ({ role, entityId }) => {
       return null;
     }
 
-    return populateRideRealtime(user.currentRideId);
+    const active = await populateRideRealtime(user.currentRideId);
+    if (!active || isRideScheduledPendingGoLive(active)) {
+      return null;
+    }
+    return active;
   }
 
   if (role === 'driver') {
@@ -1951,14 +1993,24 @@ export const getActiveRideForIdentity = async ({ role, entityId }) => {
       .populate('userId', 'name phone rating ratingCount')
       .populate('driverId', 'name phone profileImage vehicleType vehicleIconType vehicleNumber vehicleColor vehicleMake vehicleModel vehicleImage rating');
 
-    // A scheduled ride that is still in the future is normally not "active", but one that was just
-    // accepted and has no selfie yet must be returned so the app can open the selfie screen.
-    return rides.find((ride) => !isRideScheduledForFuture(ride))
-      || rides.find((ride) => ride.status === RIDE_STATUS.ACCEPTED && !ride.acceptSelfie?.imageUrl)
-      || null;
+    return rides.find((ride) => !isRideScheduledPendingGoLive(ride)) || null;
   }
 
   return null;
+};
+
+export const getScheduledRidesForUser = async ({ userId }) => {
+  const rides = await Ride.find({
+    userId,
+    scheduledAt: { $ne: null },
+    scheduledLiveAt: null,
+    status: { $in: [RIDE_STATUS.SEARCHING, RIDE_STATUS.ACCEPTED] },
+  })
+    .sort({ scheduledAt: 1, createdAt: -1 })
+    .populate('driverId', 'name phone profileImage vehicleType vehicleIconType vehicleNumber vehicleColor vehicleMake vehicleModel vehicleImage rating')
+    .lean();
+
+  return rides.map((ride) => serializeRideRealtime(ride, { audience: RIDE_AUDIENCE.USER }));
 };
 
 export const listRideHistoryForIdentity = async ({ role, entityId, limit = 50, page = 1, category = 'all' }) => {
@@ -2052,6 +2104,7 @@ export const listRideHistoryForIdentity = async ({ role, entityId, limit = 50, p
       'dropLocation',
       'dropAddress',
       'scheduledAt',
+      'scheduledLiveAt',
       'acceptedAt',
       'arrivedAt',
       'startedAt',
@@ -2234,14 +2287,15 @@ export const acceptRideAssignment = async ({ rideId, driverId, selfieUrl = '' })
       ride.liveStatus = RIDE_LIVE_STATUS.ACCEPTED;
       ride.acceptedAt = new Date();
       ride.isOpenPool = false;
-      if (selfieUrl) {
+      const isFuturePending = isRideScheduledPendingGoLive(ride);
+      if (selfieUrl && !isFuturePending) {
         ride.acceptSelfie = {
           imageUrl: selfieUrl,
           driverId: driver._id,
           capturedAt: new Date(),
         };
       }
-      driver.isOnRide = !isRideScheduledForFuture(ride);
+      driver.isOnRide = !isFuturePending;
 
       await ride.save({ session });
       await driver.save({ session });
@@ -3112,6 +3166,61 @@ export const increaseRideBidCeiling = async ({ rideId, userId, incrementSteps = 
   }
 
   return serializeRideRealtime(updatedRide);
+};
+
+export const goLiveScheduledRide = async ({ rideId, driverId, selfieUrl = '' }) => {
+  const ride = await Ride.findOne({ _id: rideId, driverId });
+  if (!ride) {
+    throw new ApiError(404, 'Scheduled ride not found for this driver');
+  }
+  if ([RIDE_STATUS.COMPLETED, RIDE_STATUS.CANCELLED].includes(ride.status)) {
+    throw new ApiError(409, 'This scheduled ride is already closed');
+  }
+  if (!ride.scheduledAt) {
+    throw new ApiError(400, 'Ride is not a scheduled trip');
+  }
+  if (ride.scheduledLiveAt) {
+    return populateRideRealtime(ride._id);
+  }
+
+  const msUntilPickup = new Date(ride.scheduledAt).getTime() - Date.now();
+  if (msUntilPickup > SCHEDULED_GO_LIVE_WINDOW_MS) {
+    throw new ApiError(409, 'You can start this scheduled ride within 15 minutes of pickup time');
+  }
+
+  const driver = await Driver.findById(driverId);
+  if (!driver) {
+    throw new ApiError(404, 'Driver not found');
+  }
+  if (driver.isOnRide) {
+    const otherActive = await Ride.findOne({
+      _id: { $ne: ride._id },
+      driverId,
+      status: { $in: activeRideStatuses },
+      $or: [{ scheduledAt: null }, { scheduledLiveAt: { $ne: null } }],
+    }).select('_id').lean();
+    if (otherActive) {
+      throw new ApiError(409, 'Finish your current live ride before starting this scheduled trip');
+    }
+  }
+
+  ride.scheduledLiveAt = new Date();
+  if (selfieUrl) {
+    ride.acceptSelfie = {
+      imageUrl: selfieUrl,
+      driverId: driver._id,
+      capturedAt: new Date(),
+    };
+  }
+  driver.isOnRide = true;
+
+  await Promise.all([
+    ride.save(),
+    driver.save(),
+    User.findByIdAndUpdate(ride.userId, { currentRideId: ride._id }),
+  ]);
+
+  return populateRideRealtime(ride._id);
 };
 
 export const acceptRideBidAssignment = async ({ rideId, bidId, userId }) => {
