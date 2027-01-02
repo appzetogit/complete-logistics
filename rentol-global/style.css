@@ -1,0 +1,190 @@
+:root{color-scheme:light;--ink:#0b2340;--blue:#0b3a94;--gold:#ffc01e;--green:#0a6e29;--violet:#4b1fb8;--head:Kanit,"Trebuchet MS",sans-serif}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:#fff;color:var(--ink);font:17px/1.55 Mukta,"Segoe UI",sans-serif;overflow-x:clip}
+img,svg{display:block;max-width:100%}img{height:auto}
+h1,h2,h3,p,dl,dd,ol,ul,figure{margin:0}
+h1,h2,h3{font-family:var(--head);line-height:1.08;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,56px);font-style:italic;font-weight:700}
+h2{font-size:clamp(30px,4vw,46px);font-style:italic;font-weight:700}
+h3{font-size:24px;font-weight:500}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid #1c62d6;outline-offset:3px}
+.blue :focus-visible,footer :focus-visible{outline-color:var(--gold)}
+.skip{position:absolute;left:-999px;z-index:9;background:#fff;padding:12px}.skip:focus{left:8px;top:8px}
+.band{padding:clamp(48px,7vw,96px) max(5vw,20px,calc((100vw - 1240px)/2))}
+.blue{background:var(--blue);color:#fff}.gold{background:var(--gold)}.green{background:var(--green);color:#fff}.violet{background:var(--violet);color:#fff}
+.lead{font-size:19px;max-width:54ch;margin-top:16px}
+
+header{position:sticky;top:0;z-index:5;background:#fff;display:flex;align-items:center;gap:20px;padding:8px max(5vw,20px,calc((100vw - 1240px)/2));min-height:64px}
+.brand{display:flex;align-items:center;gap:8px;text-decoration:none;margin-right:auto}
+.brand img{width:150px}.brand span{font:italic 600 23px/1 var(--head);color:#1c62d6}
+nav{display:flex;gap:4px}nav a{white-space:nowrap;padding:10px 12px;text-decoration:none;font-weight:500}nav a:hover{text-decoration:underline}
+#menu{display:none;font:500 16px var(--head);min-height:44px;padding:0 16px;border:2px solid var(--ink);border-radius:8px;background:#fff;color:var(--ink)}
+
+.hero{background:linear-gradient(#ffc01e,#ffd967);text-align:center;overflow:hidden}
+.intro{padding:clamp(32px,4.5vw,60px) 20px 0;max-width:860px;margin:auto}
+.intro p{font-size:19px;max-width:58ch;margin:16px auto 24px;text-wrap:pretty}
+.acts{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:8px 24px;border:2px solid var(--ink);border-radius:10px;background:var(--ink);color:#fff;font:500 18px var(--head);text-decoration:none;cursor:pointer}
+.btn:hover{background:#163e70}.btn.line{background:none;color:var(--ink)}.btn.line:hover{background:#fff}
+#world{width:100%;height:clamp(330px,37vw,620px)}
+#traffic{transform-origin:800px 1130px;animation:go 150s linear infinite}
+@keyframes go{to{transform:rotate(360deg)}}
+
+.head{background:var(--blue);color:#fff;padding-top:clamp(24px,3vw,40px);padding-bottom:40px;display:grid;grid-template-columns:1fr 1fr;gap:16px 48px;align-items:end}
+.head p{font-size:19px}
+.mosaic{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+article{display:flex;flex-direction:column}
+article>img,article>svg{width:100%;height:clamp(230px,27vw,440px);object-fit:cover}
+article>div{padding:28px max(20px,5vw) 44px}
+article h3{font:italic 600 34px/1.1 var(--head)}article p{margin-top:10px;max-width:50ch}
+
+ol{list-style:none;padding:0;margin-top:44px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+li{text-wrap:pretty}
+ol li{position:relative;padding:46px 24px 0 0}
+ol li::before{content:"";position:absolute;top:9px;left:0;right:0;height:10px;background:var(--c)}
+ol li::after{content:"";position:absolute;top:0;left:0;width:28px;height:28px;border-radius:50%;background:#fff;border:8px solid var(--c)}
+ol li:nth-child(1){--c:#0b3a94}ol li:nth-child(2){--c:#f0a800}ol li:nth-child(3){--c:#4b1fb8}ol li:nth-child(4){--c:#0a6e29}
+ol p{margin-top:8px}
+
+.split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(32px,6vw,90px);align-items:center}
+dl{margin-top:28px}dt{font:500 22px/1.2 var(--head)}dd{margin:4px 0 20px;max-width:54ch}dd:last-child{margin-bottom:0}
+.pass{background:#fff;color:var(--ink);border-radius:22px;padding:26px;max-width:360px;margin:auto;text-align:center;box-shadow:16px 16px 0 #072a6e}
+.pass p:first-child{font:500 24px var(--head)}
+.pass svg{background:#bcd8ff;border-radius:12px;margin:14px 0;width:100%}
+.code{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0 16px}
+.code b{font:600 38px/64px var(--head);background:var(--gold);border-radius:10px}
+.sos{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-weight:700}
+.sos span{padding:10px;border-radius:10px;background:#e4ecf8}.sos span+span{background:#c3141b;color:#fff}
+figcaption{text-align:center;font-size:14px;margin-top:30px}
+
+#drive{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}#drive svg{width:100%}
+ul{padding:0;list-style:none;margin:24px 0 28px}ul li{padding:12px 0;border-top:2px solid #d99b00;max-width:60ch}
+.view img{width:100%;height:clamp(220px,34vw,520px);object-fit:cover;object-position:50% 72%}
+#partners .split{align-items:start}
+form{display:grid;gap:6px}
+label{font-weight:700;margin-top:10px}
+input,select,textarea{width:100%;font:17px Mukta,"Segoe UI",sans-serif;color:var(--ink);background:#fff;border:2px solid #6c7f98;border-radius:8px;padding:10px 12px;min-height:48px}
+form .btn{margin-top:16px}#note{font-size:15px}
+#faq{background:#fff0c2}
+.faq{margin-top:28px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 56px;align-items:start}
+details{border-top:2px solid var(--ink);padding:6px 0 16px}summary{font:500 20px/1.3 var(--head);padding:12px 0;cursor:pointer}
+footer{background:var(--ink);color:#fff}
+.foot{display:grid;grid-template-columns:1.3fr 1.3fr 1.2fr .6fr;gap:32px}
+.foot h2,.foot h3{font:500 20px/1.2 var(--head);margin-bottom:8px}.foot img{width:190px;margin-bottom:10px}
+.foot a{display:inline-block;padding:4px 0;overflow-wrap:anywhere}
+.legal{margin-top:40px;font-size:15px}
+
+@media(max-width:1300px){
+ #menu{display:block}
+ nav{display:none;position:absolute;top:100%;left:0;right:0;background:#fff;flex-direction:column;padding:8px 20px 20px;box-shadow:0 12px 16px #0b234033}
+ nav.open{display:flex}nav a{padding:12px 0;font-size:19px}
+ .foot{grid-template-columns:1fr 1fr}
+}
+@media(max-width:680px){
+ .head,.mosaic,.split,#drive,.faq,.foot{grid-template-columns:minmax(0,1fr)}
+ ol{grid-template-columns:minmax(0,1fr);margin-top:28px}
+ ol li{padding:0 0 30px 48px}
+ ol li::before{top:0;bottom:0;left:9px;right:auto;width:10px;height:auto}
+ .pass{box-shadow:8px 8px 0 #072a6e}.brand img{width:128px}
+}
+@media(prefers-reduced-motion:reduce){#traffic{animation:none}html{scroll-behavior:auto}}
+
+/* Careers page */
+nav [aria-current]{font-weight:700;text-decoration:underline;text-decoration-thickness:3px}
+.hero.careers{background:var(--violet)}
+.violet :focus-visible{outline-color:var(--gold)}
+.btn.sun{background:var(--gold);border-color:var(--gold);color:var(--ink)}.btn.sun:hover{background:#ffd967}
+.btn.pale{background:none;border-color:#fff}.btn.pale:hover{background:#fff;color:var(--ink)}
+#depot{width:100%;height:clamp(300px,33vw,560px);margin-top:20px}
+#nojobs .btn{margin-top:22px}
+#jobs{margin:28px 0 0}#jobs:empty{display:none}
+#jobs li{display:flex;gap:20px 40px;align-items:center;justify-content:space-between;max-width:none;padding:22px 0;border-top:2px solid var(--ink)}
+#jobs p{max-width:65ch;margin-top:6px}#jobs .meta{font-weight:700}
+.aside{margin-top:32px}
+.teams article>div{padding-block:44px}
+#apply{align-items:start;background:#fff0c2}
+@media(max-width:680px){#jobs li{flex-direction:column;align-items:flex-start}.teams article>div{padding-block:30px}}
+
+/* Franchise page */
+[hidden]{display:none!important}
+.hero.franchise{background:var(--green)}
+.green :focus-visible{outline-color:var(--gold)}
+#shop{width:100%;height:clamp(300px,33vw,560px);margin-top:20px}
+.franchise+#apply{display:block}
+.fhead{max-width:860px;margin:0 auto 32px}
+#fform,#done,.sheet{display:block;max-width:860px;margin:auto;background:#fff;border-radius:18px;padding:clamp(20px,4vw,44px)}
+#fform h3,.sheet h3{margin-top:36px}
+#fform label,.sheet label{display:block;margin:14px 0 6px}
+.teamhead{display:flex;justify-content:space-between;align-items:flex-end;gap:16px}
+#fform .teamhead h3{margin-top:0}
+#people{width:190px;flex:none}#people use{color:#c9ccd2;opacity:.35}#people use.in{color:var(--c);opacity:1}
+fieldset{display:grid;grid-template-columns:minmax(0,1.5fr) 90px minmax(0,1.1fr) 84px;gap:0 14px;align-items:end;border:0;border-top:2px solid #e3d6ac;margin:18px 0 0;padding:14px 0 4px}
+legend{float:left;grid-column:1/-1;padding:0;font:500 19px/1.2 var(--head)}
+.remove{min-height:48px;border:0;background:none;color:#a3131a;font:700 16px Mukta,"Segoe UI",sans-serif;text-decoration:underline;cursor:pointer}
+#add{margin-top:20px}#fsend,#hsend{margin-top:24px}#fsend:disabled,#hsend:disabled{opacity:.6;cursor:wait}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 14px}
+#fnote,#hnote{margin-top:14px;font-size:15px}#fnote.bad,#hnote.bad{color:#a3131a;font-weight:700;font-size:17px}
+#done p{margin-top:10px;font-size:19px}
+@media(max-width:680px){
+ .three{grid-template-columns:minmax(0,1fr)}
+ fieldset{grid-template-columns:90px minmax(0,1fr)}
+ fieldset div:first-of-type,.remove{grid-column:1/-1}.remove{justify-self:start;padding:0}
+ #people{width:140px}
+}
+
+/* Hire a driver page */
+.hero.hire{background:var(--blue)}
+#home{width:100%;height:clamp(300px,33vw,560px);margin-top:20px}
+#enquiry{background:#fff0c2}
+.sheet h3:first-child{margin-top:0}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
+#enquiry .aside{margin:28px auto 0}
+@media(max-width:680px){.two{grid-template-columns:minmax(0,1fr)}}
+
+/* Scroll animations (motion.js adds .anim; without it nothing below applies) */
+.rider{display:none}
+.anim .arrive{opacity:0;transform:translateY(26px);transition:opacity .6s,transform .7s cubic-bezier(.2,.8,.2,1)}
+.anim h2.arrive{transform:translateX(-56px) skewX(-8deg)}
+.anim .arrive.in{opacity:1;transform:none}
+.anim :is(dt,dd):nth-of-type(2){transition-delay:.1s}.anim :is(dt,dd):nth-of-type(3){transition-delay:.2s}.anim :is(dt,dd):nth-of-type(4){transition-delay:.3s}
+.anim #drive li:nth-child(2),.anim .teams article:nth-child(even)>div{transition-delay:.12s}.anim #drive li:nth-child(3){transition-delay:.24s}
+
+/* Hero: the planet turns, the other pages' vehicles drive off */
+.anim .intro{transform:translateY(calc(var(--p,0)*90px));opacity:calc(1 - var(--p,0)*1.3)}
+.anim #marks{transform-origin:800px 1130px;transform:rotate(calc(var(--p,0)*-20deg))}
+.anim .drives{translate:calc(var(--p,0)*var(--far,620px)) 0}
+
+/* Services: photos settle as they rise */
+.anim .mosaic article{overflow:hidden}
+.anim .mosaic article>div{position:relative}.anim .mosaic:not(.teams) article>div{background:inherit}
+.anim .mosaic article>:is(img,svg){transform:scale(calc(1.24 - var(--p,0)*.24))}
+.anim .view{overflow:hidden}.anim .view img{transform:translateY(calc((var(--p,0) - .5)*14%)) scale(1.16)}
+
+/* Booking steps: an auto drives the route and paints it */
+.anim .route{position:relative;margin-top:28px}
+.anim .rider{display:block;position:absolute;z-index:2;top:0;left:calc(var(--p,0)*(100% - 76px));width:76px;height:56px}
+.anim .route ol{margin-top:0;padding-top:47px;position:relative}
+.anim .route ol::before{content:"";position:absolute;top:56px;left:0;right:0;height:10px;background:#dde5f0}
+.anim .route li:nth-child(1){--i:0}.anim .route li:nth-child(2){--i:1}.anim .route li:nth-child(3){--i:2}.anim .route li:nth-child(4){--i:3}
+.anim .route li::before{transform-origin:0 0;transform:scaleX(clamp(0,var(--p,0)*4 - var(--i),1))}
+.anim .route li::after{border-color:#c3cfdf;transform:scale(.8);transition:border-color .2s,transform .4s cubic-bezier(.3,1.8,.5,1)}
+.anim .route li.on::after{border-color:var(--c);transform:none}
+
+/* Safety card: it swings in, the cab pulls up, the code turns over */
+.anim .pass.arrive{transform:translateY(70px) rotate(-6deg)}.anim .pass.arrive.in{transform:none}
+.anim .pass use{transform:translateX(-200px);transition:transform 1.1s .25s cubic-bezier(.15,.8,.3,1)}.anim .pass.in use{transform:none}
+.anim .code.arrive{opacity:1;transform:none}
+.anim .code b{transform:perspective(300px) rotateX(-90deg);transition:transform .45s cubic-bezier(.3,1.5,.5,1)}.anim .code.in b{transform:none}
+.anim .code b:nth-child(1){transition-delay:.1s}.anim .code b:nth-child(2){transition-delay:.25s}.anim .code b:nth-child(3){transition-delay:.4s}.anim .code b:nth-child(4){transition-delay:.55s}
+.anim #drive>svg{overflow:hidden}.anim #drive>svg use{translate:calc((var(--p,0) - 1)*190px) 0}
+
+@media(max-width:680px){
+ .anim .rider{width:46px;height:34px;left:-9px;top:calc(var(--p,0)*(100% - 34px))}
+ .anim .route ol{padding-top:0}
+ .anim .route ol::before{top:0;bottom:0;left:9px;right:auto;width:10px;height:auto}
+ .anim .route li::before{transform:scaleY(clamp(0,var(--p,0)*4 - var(--i),1))}
+ .anim h2.arrive{transform:translateX(-28px) skewX(-6deg)}.anim h2.arrive.in{transform:none}
+}
+@media print{.anim .arrive,.anim .arrive *,.anim .intro{opacity:1!important;transform:none!important}}
