@@ -31,7 +31,9 @@ const AppAutoUpdater = () => {
 
     const checkForUpdate = async () => {
       try {
-        const response = await fetch(`/?t=${Date.now()}`, {
+        // The admin panel can be served from its own build, so compare with the page of the same section.
+        const entryPage = /^\/admin(\/|$)/.test(window.location.pathname) ? '/admin/' : '/';
+        const response = await fetch(`${entryPage}?t=${Date.now()}`, {
           cache: 'no-store',
           headers: {
             'Cache-Control': 'no-cache',
