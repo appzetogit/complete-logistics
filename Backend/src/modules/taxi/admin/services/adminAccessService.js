@@ -14,6 +14,8 @@ export const ADMIN_PERMISSIONS = [
   'owners.view',
   'reports.view',
   'support.view',
+  'franchise.view',
+  'driver_enquiries.view',
   'service_locations.view',
   'zones.view',
   'airports.view',

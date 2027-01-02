@@ -39,10 +39,12 @@ import {
   ShieldCheck,
   Smartphone,
   Star,
+  Store,
   Trash2,
   TrendingUp,
   Menu,
   UserCog,
+  UserSearch,
   Users,
   Wallet,
   Zap,
@@ -999,6 +1001,8 @@ const AdminLayout = () => {
               { label: 'Contact Messages', path: '/admin/contact/messages', permission: 'support.view' },
             ],
           },
+          { icon: Store, label: 'Franchise', path: '/admin/franchise', permission: 'franchise.view' },
+          { icon: UserSearch, label: 'Driver Enquiries', path: '/admin/driver-enquiries', permission: 'driver_enquiries.view' },
           /* Careers Management hidden from the sidebar for now
           {
             icon: Briefcase,

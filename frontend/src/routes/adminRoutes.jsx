@@ -15,6 +15,8 @@ import {
   AdminBusServiceDetails,
   AdminBusServiceManager,
   AdminCareerApplications,
+  AdminDriverEnquiries,
+  AdminFranchiseApplications,
   AdminContactMessages,
   AdminCMSBuilder,
   AdminCountryManagement,
@@ -387,6 +389,8 @@ const adminRoutes = (
       <Route path="settings/cms/header-footer" element={<AdminHeaderFooter />} />
       <Route path="support/ticket-title" element={<AdminSupportTicketTitle />} />
       <Route path="support/tickets" element={<AdminSupportTickets />} />
+      <Route path="driver-enquiries" element={<AdminDriverEnquiries />} />
+      <Route path="franchise" element={<AdminFranchiseApplications />} />
       <Route path="careers/jobs" element={<AdminJobPositions />} />
       <Route path="careers/applications" element={<AdminCareerApplications />} />
       <Route path="contact/messages" element={<AdminContactMessages />} />

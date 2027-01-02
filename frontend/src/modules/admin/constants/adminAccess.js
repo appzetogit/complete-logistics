@@ -22,6 +22,8 @@ export const ADMIN_PERMISSION_GROUPS = [
       { key: 'wallet.view', label: 'Wallet' },
       { key: 'owners.view', label: 'Owners' },
       { key: 'support.view', label: 'Support' },
+      { key: 'franchise.view', label: 'Franchise' },
+      { key: 'driver_enquiries.view', label: 'Driver Enquiries' },
       { key: 'reports.view', label: 'Reports' },
       { key: 'referrals.view', label: 'Referrals' },
     ],
