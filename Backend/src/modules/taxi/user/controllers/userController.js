@@ -7,6 +7,7 @@ import { ApiError } from '../../../../utils/ApiError.js';
 import { asyncHandler } from '../../../../utils/asyncHandler.js';
 import { User } from '../models/User.js';
 import { UserWallet } from '../models/UserWallet.js';
+import { Employee } from '../../admin/models/Employee.js';
 import { AdminBusinessSetting } from '../../admin/models/AdminBusinessSetting.js';
 import { Notification } from '../../admin/promotions/models/Notification.js';
 import { BusService } from '../../admin/models/BusService.js';
@@ -1833,6 +1834,51 @@ export const saveUserFcmToken = async (req, res) => {
       platform: saved.platform,
       field: saved.fieldName,
     },
+  });
+};
+
+// --- Employee code attribution (attach after signup, one-time, NO reward) ---
+
+export const getMyEmployeeCode = async (req, res) => {
+  const user = await User.findById(req.auth?.sub).select('acquiredByEmployeeId acquiredByEmployeeCode');
+  if (!user) throw new ApiError(404, 'User not found');
+
+  let employee = null;
+  if (user.acquiredByEmployeeId) {
+    employee = await Employee.findById(user.acquiredByEmployeeId).select('name employeeCode').lean();
+  }
+
+  res.json({
+    success: true,
+    data: {
+      attached: Boolean(user.acquiredByEmployeeId),
+      employee: user.acquiredByEmployeeId
+        ? { name: employee?.name || '', employeeCode: employee?.employeeCode || user.acquiredByEmployeeCode || '' }
+        : null,
+    },
+  });
+};
+
+export const attachMyEmployeeCode = async (req, res) => {
+  const user = await User.findById(req.auth?.sub);
+  if (!user) throw new ApiError(404, 'User not found');
+
+  // One-time lock: once attributed, cannot be changed.
+  if (user.acquiredByEmployeeId) throw new ApiError(409, 'Employee code already added');
+
+  const code = normalizeEmployeeCode(req.body?.employeeCode);
+  if (!code) throw new ApiError(400, 'Employee code is required');
+
+  const employee = await findActiveEmployeeByCode(code);
+  if (!employee?._id) throw new ApiError(400, 'Invalid employee code');
+
+  user.acquiredByEmployeeId = employee._id;
+  user.acquiredByEmployeeCode = employee.employeeCode;
+  await user.save();
+
+  res.json({
+    success: true,
+    data: { attached: true, employee: { name: employee.name || '', employeeCode: employee.employeeCode || '' } },
   });
 };
 

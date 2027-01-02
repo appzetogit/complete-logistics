@@ -33,7 +33,22 @@ const normalizeVehicleTypeIds = (vehicleTypeIds = [], vehicleTypeId = null) => {
   return [...new Set(values.map((value) => String(value || '').trim()).filter(Boolean))];
 };
 
-const buildDriverMatchFilters = ({ zoneId, serviceLocationId, vehicleTypeId, vehicleTypeIds, vehicleTypeKeys }) => {
+// Driver service-category gate. `serviceCategory` is the ride's transport ('taxi' | 'delivery').
+// Fail-open: a driver is eligible when their serviceCategories explicitly include the needed
+// category, OR when they carry no explicit taxi/delivery marker at all (empty/missing/legacy such
+// as ['outstation']). This keeps un-migrated drivers dispatchable while letting the admin narrow a
+// configured driver (e.g. ['taxi']) out of the other service.
+const buildServiceCategoryGate = (serviceCategory) => {
+  if (serviceCategory !== 'taxi' && serviceCategory !== 'delivery') return null;
+  return {
+    $or: [
+      { serviceCategories: serviceCategory },
+      { serviceCategories: { $nin: ['taxi', 'delivery'] } },
+    ],
+  };
+};
+
+const buildDriverMatchFilters = ({ zoneId, serviceLocationId, vehicleTypeId, vehicleTypeIds, vehicleTypeKeys, serviceCategory }) => {
   const normalizedVehicleTypeIds = normalizeVehicleTypeIds(vehicleTypeIds, vehicleTypeId);
   const normalizedVehicleTypeKeys = Array.isArray(vehicleTypeKeys)
     ? [...new Set(vehicleTypeKeys.map(normalizeVehicleKey).filter(Boolean))]
@@ -56,6 +71,8 @@ const buildDriverMatchFilters = ({ zoneId, serviceLocationId, vehicleTypeId, veh
   return {
     isOnline: true,
     isOnRide: false,
+    // Admin-suspended drivers get no offers.
+    isSuspended: { $ne: true },
     // Drivers blocked for cancelling too many accepted rides get no offers.
     $nor: [{ 'cancelTracking.blockedUntil': { $gt: new Date() } }],
     $or: [
@@ -64,6 +81,7 @@ const buildDriverMatchFilters = ({ zoneId, serviceLocationId, vehicleTypeId, veh
     ],
     ...(zoneId ? { zoneId } : {}),
     ...(serviceLocationId ? { service_location_id: serviceLocationId } : {}),
+    ...(buildServiceCategoryGate(serviceCategory) ? { $and: [buildServiceCategoryGate(serviceCategory)] } : {}),
     ...vehicleTypeFilter,
   };
 };
@@ -294,6 +312,7 @@ const findDriversForZone = async ({
   limit,
   normalizedVehicleTypeIds,
   vehicleTypeKeys,
+  serviceCategory = null,
   strictZoneOnly = false,
 }) => {
   const commonFilters = buildDriverMatchFilters({
@@ -301,6 +320,7 @@ const findDriversForZone = async ({
     serviceLocationId,
     vehicleTypeIds: normalizedVehicleTypeIds,
     vehicleTypeKeys,
+    serviceCategory,
   });
   const selectedFields =
     'name phone socketId vehicleTypeId vehicleType vehicleIconType vehicleNumber vehicleColor vehicleMake vehicleModel rating location heading zoneId service_location_id isOnline isOnRide routeBooking serviceRadius isCustomRadius';
@@ -371,6 +391,7 @@ export const matchDrivers = async (pickupCoords, options = {}) => {
     vehicleTypeId,
     vehicleTypeIds,
     serviceLocationId = null,
+    serviceCategory = null,
     allowCrossZoneFallback = true,
     strictZoneOnly = false,
   } = options;
@@ -408,6 +429,7 @@ export const matchDrivers = async (pickupCoords, options = {}) => {
         limit: fetchLimit,
         normalizedVehicleTypeIds,
         vehicleTypeKeys,
+        serviceCategory,
         strictZoneOnly,
       });
       const inZone = filterDriversForMatchedZone({

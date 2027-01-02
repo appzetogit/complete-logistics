@@ -6,8 +6,9 @@ import {
   storeDriverImage,
   storeInlineImagesDeep,
 } from '../../driver/services/driverImageService.js';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt, createHash } from 'node:crypto';
 import { ApiError } from '../../../../utils/ApiError.js';
+import { genericVehicleTypeOf } from '../../../../utils/genericVehicleType.js';
 import { env } from '../../../../config/env.js';
 import { createDefaultAdminState } from '../data/defaultAdminState.js';
 import { normalizeVehicleDocumentIds } from './vehicleDocumentRules.js';
@@ -622,6 +623,41 @@ const normalizeDriverServiceCategories = (value, fallback = 'taxi') => {
   return ['taxi', 'outstation', 'delivery', 'pooling'].includes(registerFor)
     ? [registerFor]
     : ['taxi'];
+};
+
+// Vehicle transport_type → service categories a driver of that type may carry. This is the
+// capability ceiling; a driver's actual selection is a subset of it. Kept to taxi/delivery (the
+// dispatch gate's vocabulary); pooling left intact for its own flow.
+const allowedServiceCategoriesForTransport = (transportType) => {
+  const t = String(transportType || '').trim().toLowerCase();
+  if (t === 'delivery') return ['delivery'];
+  if (t === 'both' || t === 'all') return ['taxi', 'delivery'];
+  if (t === 'pooling') return ['pooling'];
+  return ['taxi'];
+};
+
+// Clamp a requested selection to the vehicle's capability. 'both'/'all' expand to taxi+delivery.
+// Never returns empty — falls back to the full capability so a driver is never left un-dispatchable.
+const clampServiceCategoriesToCapability = (requested, transportType) => {
+  const allowed = allowedServiceCategoriesForTransport(transportType);
+  const raw = Array.isArray(requested)
+    ? requested
+    : typeof requested === 'string' ? requested.split(',') : [];
+  const tokens = raw
+    .map((v) => String(v || '').trim().toLowerCase())
+    .flatMap((v) => (v === 'both' || v === 'all' ? ['taxi', 'delivery'] : v ? [v] : []));
+  const picked = [...new Set(tokens)].filter((c) => allowed.includes(c));
+  return picked.length ? picked : allowed;
+};
+
+// Single source of truth: derive the legacy registerFor label from the service selection.
+const registerForFromServiceCategories = (categories = []) => {
+  const hasTaxi = categories.includes('taxi');
+  const hasDelivery = categories.includes('delivery');
+  if (hasTaxi && hasDelivery) return 'both';
+  if (hasDelivery) return 'delivery';
+  if (hasTaxi) return 'taxi';
+  return categories[0] || 'taxi';
 };
 
 const normalizeDeliveryCategory = (value = '') => {
@@ -1761,9 +1797,11 @@ const serializeEmployee = (employee, stats = {}) => {
   const autoDrivers = Number(stats.totalDrivers || 0);
   const manualUsers = hasManualCount(employee.manualUsersCount) ? Number(employee.manualUsersCount) : null;
   const manualDrivers = hasManualCount(employee.manualDriversCount) ? Number(employee.manualDriversCount) : null;
-  // The admin's number wins when it is filled in; otherwise the automatic count is shown.
-  const totalUsers = manualUsers ?? autoUsers;
-  const totalDrivers = manualDrivers ?? autoDrivers;
+  // The manual number is an opening baseline (e.g. people onboarded before the
+  // in-app code existed); the automatic count is live attributions. Show the
+  // sum so the card reflects both.
+  const totalUsers = autoUsers + (manualUsers ?? 0);
+  const totalDrivers = autoDrivers + (manualDrivers ?? 0);
 
   return {
     _id: employee._id,
@@ -2822,6 +2860,8 @@ const serializeDriver = (driver) => ({
   approve: Boolean(driver.approve),
   status: driver.status || (driver.approve ? 'approved' : 'pending'),
   active: driver.approve !== false && String(driver.status || '').toLowerCase() !== 'inactive',
+  is_suspended: Boolean(driver.isSuspended),
+  suspend_reason: driver.suspendReason || '',
   deletedAt: driver.deletedAt || null,
   deletionRequest: driver.deletionRequest || { status: 'none' },
   cancel_tracking: {
@@ -4789,7 +4829,111 @@ export const listNegativeBalanceDrivers = async ({ page = 1, limit = 50, search 
   };
 };
 
-export const listDriverWithdrawalSummaries = async ({ page = 1, limit = 50, search = '' }) => {
+const WITHDRAWAL_STATUS_FILTERS = ['pending', 'completed', 'cancelled', 'all'];
+
+// Count + amount per status over every driver withdrawal request (shown as cards on the admin list).
+const getDriverWithdrawalTotals = async () => {
+  const rows = await WithdrawalRequest.aggregate([
+    { $match: { driver_id: { $ne: null } } },
+    { $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: '$amount' } } },
+  ]);
+  const totals = {
+    pending: { count: 0, amount: 0 },
+    completed: { count: 0, amount: 0 },
+    cancelled: { count: 0, amount: 0 },
+  };
+  rows.forEach((row) => {
+    if (totals[row._id]) totals[row._id] = { count: Number(row.count || 0), amount: Number(row.amount || 0) };
+  });
+  return totals;
+};
+
+// Request-wise list for the Approved / Rejected / All tabs (the Pending tab keeps the per-driver grouping below).
+const listDriverWithdrawalRequestsByStatus = async ({ page = 1, limit = 50, search = '', status = 'all' }) => {
+  const safePage = Number(page) || 1;
+  const safeLimit = Number(limit) || 50;
+  const start = (safePage - 1) * safeLimit;
+  const term = String(search || '').trim();
+  const match = { driver_id: { $ne: null } };
+  if (status === 'completed' || status === 'cancelled') match.status = status;
+
+  if (term) {
+    const regex = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const found = await Driver.find({ deletedAt: null, $or: [{ name: regex }, { phone: regex }, { email: regex }] })
+      .select('_id')
+      .lean();
+    if (found.length === 0) {
+      return { results: [], paginator: { current_page: safePage, per_page: safeLimit, total: 0, last_page: 1 } };
+    }
+    match.driver_id = { $in: found.map((d) => d._id) };
+  }
+
+  const [requests, total] = await Promise.all([
+    WithdrawalRequest.find(match).sort({ createdAt: -1 }).skip(start).limit(safeLimit).lean(),
+    WithdrawalRequest.countDocuments(match),
+  ]);
+  const drivers = requests.length
+    ? await Driver.find({ _id: { $in: [...new Set(requests.map((r) => String(r.driver_id)))] } }).lean()
+    : [];
+  const byId = new Map(drivers.map((d) => [String(d._id), d]));
+
+  return {
+    results: requests.map((request) => {
+      const driver = byId.get(String(request.driver_id));
+      const snapshot = request.bank_details_snapshot || {};
+      return {
+        driver_id: request.driver_id,
+        request_id: request._id,
+        latest_request_id: request._id,
+        transaction_id: request.transactionId || '',
+        status: request.status,
+        amount: Number(request.amount || 0),
+        pending_amount: request.status === 'pending' ? Number(request.amount || 0) : 0,
+        pending_count: request.status === 'pending' ? 1 : 0,
+        last_request_at: request.createdAt,
+        processed_at: request.status === 'pending' ? null : request.updatedAt,
+        driver: driver
+          ? {
+            _id: driver._id,
+            name: driver.name || '',
+            mobile: driver.phone || '',
+            email: driver.email || '',
+            bankDetails: {
+              accountHolderName: snapshot.accountHolderName || driver.bankDetails?.accountHolderName || '',
+              upiId: snapshot.upiId || driver.bankDetails?.upiId || '',
+              qrCodeImage: snapshot.qrCodeImage || driver.bankDetails?.qrCodeImage || '',
+              accountNumber: snapshot.accountNumber || driver.bankDetails?.accountNumber || '',
+              ifsc: snapshot.ifsc || driver.bankDetails?.ifsc || '',
+              branchName: snapshot.branchName || driver.bankDetails?.branchName || '',
+              updatedAt: snapshot.updatedAt || driver.bankDetails?.updatedAt || null,
+            },
+          }
+          : null,
+      };
+    }),
+    paginator: {
+      current_page: safePage,
+      per_page: safeLimit,
+      total,
+      last_page: Math.max(1, Math.ceil(total / safeLimit)),
+    },
+  };
+};
+
+// ?status=pending (default, per-driver) | completed (approved) | cancelled (rejected) | all
+export const listDriverWithdrawalSummaries = async (query = {}) => {
+  const requested = String(query.status || 'pending').trim().toLowerCase();
+  const status = WITHDRAWAL_STATUS_FILTERS.includes(requested) ? requested : 'pending';
+  const [data, totals] = await Promise.all([
+    status === 'pending'
+      ? listPendingDriverWithdrawalSummaries(query)
+      : listDriverWithdrawalRequestsByStatus({ ...query, status }),
+    getDriverWithdrawalTotals(),
+  ]);
+  return { ...data, totals };
+};
+
+const listPendingDriverWithdrawalSummaries = async ({ page = 1, limit = 50, search = '' }) => {
   const safePage = Number(page) || 1;
   const safeLimit = Number(limit) || 50;
   const start = (safePage - 1) * safeLimit;
@@ -5432,10 +5576,20 @@ export const createDriver = async (payload = {}, currentAdmin = null) => {
     payload.approve !== undefined
       ? Boolean(payload.approve)
       : !['pending', 'disapproved', 'inactive', 'rejected'].includes(status);
-  const serviceCategories = normalizeDriverServiceCategories(
+  // Active subset of the vehicle type's capability (drives the dispatch gate).
+  const serviceCategories = clampServiceCategoriesToCapability(
     payload.serviceCategories ?? payload.service_categories,
-    registerFor,
+    vehicleRecord?.transport_type,
   );
+  // When the admin UI sends only the selection (no explicit transport type), keep registerFor in step.
+  const explicitTransportSent =
+    payload.transport_type !== undefined ||
+    payload.transportType !== undefined ||
+    payload.register_for !== undefined ||
+    payload.registerFor !== undefined;
+  const effectiveRegisterFor = explicitTransportSent
+    ? registerFor
+    : registerForFromServiceCategories(serviceCategories);
   const onboardingPayload =
     payload.onboarding && typeof payload.onboarding === 'object' && !Array.isArray(payload.onboarding)
       ? payload.onboarding
@@ -5470,7 +5624,7 @@ export const createDriver = async (payload = {}, currentAdmin = null) => {
       payload.vehicle_year ?? payload.vehicleYear ?? payload.car_year ?? payload.onboarding?.vehicleYear ?? payload.onboarding?.vehicle?.year,
     ),
     vehicleNumber: String(payload.vehicle_number || payload.vehicleNumber || payload.car_number || '').trim(),
-    registerFor,
+    registerFor: effectiveRegisterFor,
     serviceCategories,
     city,
     approve,
@@ -5624,6 +5778,27 @@ export const updateDriver = async (id, payload, currentAdmin = null) => {
     update.onboarding = payload.onboarding;
   }
 
+  // Service categories = active subset of the vehicle type's capability (drives the dispatch gate).
+  const serviceCategoriesInput = payload.serviceCategories ?? payload.service_categories;
+  if (serviceCategoriesInput !== undefined) {
+    let transportType = null;
+    if ('vehicleTypeId' in update) {
+      transportType = update.vehicleTypeId
+        ? (await Vehicle.findById(update.vehicleTypeId).select('transport_type').lean())?.transport_type || null
+        : null;
+    } else {
+      const existing = await Driver.findById(id).select('vehicleTypeId').lean();
+      transportType = existing?.vehicleTypeId
+        ? (await Vehicle.findById(existing.vehicleTypeId).select('transport_type').lean())?.transport_type || null
+        : null;
+    }
+    update.serviceCategories = clampServiceCategoriesToCapability(serviceCategoriesInput, transportType);
+    // Keep registerFor in step unless the admin explicitly sent a transport type.
+    if (transportTypeValue === undefined) {
+      update.registerFor = registerForFromServiceCategories(update.serviceCategories);
+    }
+  }
+
   const driver = await Driver.findByIdAndUpdate(id, update, { returnDocument: 'after' });
   if (!driver) throw new ApiError(404, 'Driver not found');
   return serializeDriver(driver);
@@ -5681,6 +5856,27 @@ export const clearDriverCancelBlockForAdmin = async (id, currentAdmin = null) =>
 
   const status = await clearDriverCancelBlock({ driverId: id });
   return serializeCancelStatus(status);
+};
+
+// Admin suspend/unsuspend (block) a driver. Suspending also kicks them offline;
+// a suspended driver can't go online or accept rides until unsuspended.
+export const setDriverSuspendedForAdmin = async (id, { suspended, reason = '' } = {}, currentAdmin = null) => {
+  const driver = await Driver.findById(id).select('service_location_id area_location_id').lean();
+  if (!driver) {
+    throw new ApiError(404, 'Driver not found');
+  }
+  if (currentAdmin) {
+    assertAdminPermission(currentAdmin, 'drivers.view', 'drivers');
+    assertServiceLocationAccess(currentAdmin, driver.area_location_id || driver.service_location_id);
+  }
+
+  const isSuspended = Boolean(suspended);
+  const update = isSuspended
+    ? { isSuspended: true, suspendReason: String(reason || '').trim(), suspendedAt: new Date(), isOnline: false }
+    : { isSuspended: false, suspendReason: '', suspendedAt: null };
+
+  const updated = await Driver.findByIdAndUpdate(id, { $set: update }, { new: true }).lean();
+  return serializeDriver(updated);
 };
 
 export const getDriverProfile = async (id) => {
@@ -5943,7 +6139,8 @@ export const getReferralDashboard = async () => {
   ]);
 
   // The reward ledger has no city of its own: a limited admin only counts payouts to accounts inside their area.
-  const rewardFilter = { status: 'CREDITED' };
+  // Older ledger rows were saved as 'credited' (lower case): match the status in any case.
+  const rewardFilter = { status: /^credited$/i };
   if (getActiveScope()) {
     const [userIds, driverIds] = await Promise.all([User.find({}).distinct('_id'), Driver.find({}).distinct('_id')]);
     rewardFilter.payeeId = { $in: [...userIds, ...driverIds] };
@@ -5973,48 +6170,160 @@ export const getReferralDashboard = async () => {
 
 // Accounts that joined through a referral, with who referred them. `status=active` matches the dashboard's
 // "Active Referrals" count (completed at least one ride, or the referral reward was granted).
-export const listReferredAccounts = async ({ status = 'active' } = {}) => {
-  const match = { referredBy: { $ne: null } };
+// Users and drivers whose name, phone or referral code matches the admin's search text.
+const findReferralSearchAccounts = async (search = '') => {
+  const text = String(search || '').trim();
+  if (!text) return null;
+  const regex = new RegExp(escapeRegex(text), 'i');
+  const filter = { $or: [{ name: regex }, { phone: regex }, { referralCode: regex }] };
+  const [users, drivers] = await Promise.all([
+    User.find(filter).select('_id').limit(500).lean(),
+    Driver.find(filter).select('_id').limit(500).lean(),
+  ]);
+  return [...users, ...drivers].map((row) => row._id);
+};
+
+// Name, phone, referral code and type (user / driver) for a set of account ids.
+const loadReferralAccounts = async (ids = []) => {
+  const unique = [...new Set(ids.filter(Boolean).map(String))];
+  if (!unique.length) return new Map();
+  const [users, drivers] = await Promise.all([
+    User.find({ _id: { $in: unique } }).select('name phone referralCode').lean(),
+    Driver.find({ _id: { $in: unique } }).select('name phone referralCode').lean(),
+  ]);
+  return new Map([
+    ...users.map((row) => [String(row._id), { ...row, type: 'user' }]),
+    ...drivers.map((row) => [String(row._id), { ...row, type: 'driver' }]),
+  ]);
+};
+
+const toReferralPerson = (accounts, id) => {
+  if (!id) return null;
+  const account = accounts.get(String(id));
+  return account
+    ? { id: String(account._id), type: account.type, name: account.name || '', phone: account.phone || '', referralCode: account.referralCode || '' }
+    : { id: String(id), type: '', name: 'Deleted account', phone: '', referralCode: '' };
+};
+
+export const listReferredAccounts = async ({ status = 'active', search = '' } = {}) => {
+  const conditions = [{ referredBy: { $ne: null } }];
   if (status === 'active') {
-    match.$or = [{ referredRideCompletionCount: { $gt: 0 } }, { referralRewardGrantedAt: { $ne: null } }];
+    conditions.push({ $or: [{ referredRideCompletionCount: { $gt: 0 } }, { referralRewardGrantedAt: { $ne: null } }] });
   }
-  const fields = 'name phone referredBy referredRideCompletionCount referralRewardGrantedAt createdAt';
+  // Search finds the person either as the one who was referred or as the one who referred.
+  const searchIds = await findReferralSearchAccounts(search);
+  if (searchIds) {
+    conditions.push({ $or: [{ _id: { $in: searchIds } }, { referredBy: { $in: searchIds } }] });
+  }
+  const match = { $and: conditions };
+  const fields = 'name phone referralCode referredBy referredRideCompletionCount referralRewardGrantedAt createdAt';
   const [users, drivers] = await Promise.all([
     User.find(match).select(fields).sort({ createdAt: -1 }).lean(),
     Driver.find(match).select(fields).sort({ createdAt: -1 }).lean(),
   ]);
 
   // A referrer can be a rider or a driver, so look the id up in both.
-  const referrerIds = [...new Set([...users, ...drivers].map((row) => String(row.referredBy)))];
-  const [referrerUsers, referrerDrivers] = await Promise.all([
-    User.find({ _id: { $in: referrerIds } }).select('name phone').lean(),
-    Driver.find({ _id: { $in: referrerIds } }).select('name phone').lean(),
-  ]);
-  const referrers = new Map([
-    ...referrerUsers.map((row) => [String(row._id), { ...row, type: 'user' }]),
-    ...referrerDrivers.map((row) => [String(row._id), { ...row, type: 'driver' }]),
-  ]);
+  const referrers = await loadReferralAccounts([...users, ...drivers].map((row) => row.referredBy));
 
-  const toRow = (row, type) => {
-    const referrer = referrers.get(String(row.referredBy));
-    return {
-      id: String(row._id),
-      type,
-      name: row.name || '',
-      phone: row.phone || '',
-      joinedAt: row.createdAt || null,
-      completedRides: Number(row.referredRideCompletionCount || 0),
-      rewardGrantedAt: row.referralRewardGrantedAt || null,
-      referrer: referrer
-        ? { id: String(referrer._id), type: referrer.type, name: referrer.name || '', phone: referrer.phone || '' }
-        : { id: String(row.referredBy), type: '', name: 'Deleted account', phone: '' },
-    };
-  };
+  const toRow = (row, type) => ({
+    id: String(row._id),
+    type,
+    name: row.name || '',
+    phone: row.phone || '',
+    referralCode: row.referralCode || '',
+    joinedAt: row.createdAt || null,
+    completedRides: Number(row.referredRideCompletionCount || 0),
+    rewardGrantedAt: row.referralRewardGrantedAt || null,
+    referrer: toReferralPerson(referrers, row.referredBy),
+  });
 
   const results = [...users.map((row) => toRow(row, 'user')), ...drivers.map((row) => toRow(row, 'driver'))]
     .sort((a, b) => new Date(b.joinedAt || 0) - new Date(a.joinedAt || 0));
 
-  return { status: status === 'active' ? 'active' : 'all', total: results.length, results };
+  return { status: status === 'active' ? 'active' : 'all', search: String(search || '').trim(), total: results.length, results };
+};
+
+// Referral payout ledger for the admin: who got how much, who referred whom, when, and the payout status.
+export const listReferralTransactions = async ({
+  search = '',
+  status = 'all',
+  payeeType = 'all',
+  period = 'all',
+  page = 1,
+  limit = 20,
+} = {}) => {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(200, Math.max(1, Number(limit) || 20));
+  const conditions = [];
+
+  const safeStatus = String(status || 'all').trim().toLowerCase();
+  if (['pending', 'processing', 'credited', 'failed'].includes(safeStatus)) {
+    conditions.push({ status: new RegExp(`^${safeStatus}$`, 'i') });
+  }
+  const safePayeeType = String(payeeType || 'all').trim().toLowerCase();
+  if (['user', 'driver'].includes(safePayeeType)) {
+    conditions.push({ payeeType: safePayeeType });
+  }
+  const start = ['today', 'week', 'month'].includes(String(period)) ? getSettlementPeriodStart(String(period)) : null;
+  if (start) {
+    conditions.push({ createdAt: { $gte: start } });
+  }
+  const searchIds = await findReferralSearchAccounts(search);
+  if (searchIds) {
+    conditions.push({ $or: [{ payeeId: { $in: searchIds } }, { referrerId: { $in: searchIds } }, { referredId: { $in: searchIds } }] });
+  }
+  // The ledger has no city of its own: a limited admin only sees payouts to accounts inside their area.
+  if (getActiveScope()) {
+    const [userIds, driverIds] = await Promise.all([User.find({}).distinct('_id'), Driver.find({}).distinct('_id')]);
+    conditions.push({ payeeId: { $in: [...userIds, ...driverIds] } });
+  }
+  const filter = conditions.length ? { $and: conditions } : {};
+
+  const [rows, total, totals] = await Promise.all([
+    ReferralReward.find(filter).sort({ createdAt: -1 }).skip((safePage - 1) * safeLimit).limit(safeLimit).lean(),
+    ReferralReward.countDocuments(filter),
+    ReferralReward.aggregate([
+      { $match: filter },
+      { $group: { _id: { $toLower: '$status' }, amount: { $sum: '$amount' }, count: { $sum: 1 } } },
+    ]),
+  ]);
+
+  const accounts = await loadReferralAccounts(rows.flatMap((row) => [row.payeeId, row.referrerId, row.referredId]));
+  const money = (value) => Math.round(Number(value || 0) * 100) / 100;
+  const byStatus = Object.fromEntries(totals.map((row) => [row._id, row]));
+
+  return {
+    summary: {
+      totalAmount: money(totals.reduce((sum, row) => sum + Number(row.amount || 0), 0)),
+      totalCount: totals.reduce((sum, row) => sum + Number(row.count || 0), 0),
+      creditedAmount: money(byStatus.credited?.amount),
+      creditedCount: Number(byStatus.credited?.count || 0),
+      pendingAmount: money(Number(byStatus.pending?.amount || 0) + Number(byStatus.processing?.amount || 0)),
+      pendingCount: Number(byStatus.pending?.count || 0) + Number(byStatus.processing?.count || 0),
+      failedAmount: money(byStatus.failed?.amount),
+      failedCount: Number(byStatus.failed?.count || 0),
+    },
+    results: rows.map((row) => ({
+      id: String(row._id),
+      createdAt: row.createdAt || null,
+      creditedAt: row.creditedAt || null,
+      amount: money(row.amount),
+      status: String(row.status || '').toLowerCase(),
+      title: row.title || '',
+      payeeType: row.payeeType || '',
+      payee: toReferralPerson(accounts, row.payeeId),
+      referrer: toReferralPerson(accounts, row.referrerId),
+      referred: toReferralPerson(accounts, row.referredId),
+      lastError: row.lastError || '',
+      legacy: Boolean(row.legacy),
+    })),
+    paginator: {
+      current_page: safePage,
+      per_page: safeLimit,
+      total,
+      last_page: Math.max(1, Math.ceil(total / safeLimit)),
+    },
+  };
 };
 
 export const listSubscriptionPlans = async () =>
@@ -6238,6 +6547,12 @@ export const listServiceLocations = async (currentAdmin = null) => {
   return ServiceLocation.find({}).populate('state_id', 'name code').sort({ createdAt: -1 }).lean();
 };
 
+// Countries are a derived list (no DB collection), so their id must be STABLE across calls —
+// otherwise a saved driver.country never matches the dropdown options on the next edit and the admin
+// has to re-pick it every time. Derive a deterministic ObjectId-shaped id from the country name.
+const stableCountryId = (name) =>
+  createHash('md5').update(String(name || '').trim().toLowerCase()).digest('hex').slice(0, 24);
+
 export const listCountries = async () => {
   const locations = await listServiceLocations();
   const countriesFromLocations = locations
@@ -6245,19 +6560,19 @@ export const listCountries = async () => {
     .filter(Boolean)
     .map((country) =>
       typeof country === 'object'
-        ? country
+        ? { ...country, _id: country._id || stableCountryId(country.name) }
         : {
-          _id: nextId(),
+          _id: stableCountryId(country),
           name: String(country),
           code: String(country).slice(0, 2).toUpperCase(),
         },
     );
 
   const merged = [
-    { _id: nextId(), name: 'India', code: 'IN' },
-    { _id: nextId(), name: 'United Arab Emirates', code: 'AE' },
-    { _id: nextId(), name: 'United Kingdom', code: 'GB' },
-    { _id: nextId(), name: 'United States', code: 'US' },
+    { _id: stableCountryId('India'), name: 'India', code: 'IN' },
+    { _id: stableCountryId('United Arab Emirates'), name: 'United Arab Emirates', code: 'AE' },
+    { _id: stableCountryId('United Kingdom'), name: 'United Kingdom', code: 'GB' },
+    { _id: stableCountryId('United States'), name: 'United States', code: 'US' },
     ...countriesFromLocations,
   ];
 
@@ -6396,6 +6711,17 @@ const formatRidePointLabel = (point, fallback = 'Unknown') => {
   return fallback;
 };
 
+// What the admin lists show for a ride's vehicle: the vehicle type NAME saved on the ride at booking ("Scooty Direct"),
+// not the driver's current record (it can be stale or wrong). `category` is the coarse class the Trips filter uses.
+const rideVehicleLabel = (ride, fallback) =>
+  ride.vehicleType || ride.vehicleIconType || ride.driverId?.vehicleType || fallback;
+
+const rideVehicleCategory = (ride) => {
+  const key = String(ride.vehicleIconType || ride.vehicleType || '').trim();
+  if (!key) return String(ride.driverId?.vehicleType || 'car').toLowerCase();
+  return /truck|tanker|jcb|pickup|tempo/i.test(key) ? 'truck' : genericVehicleTypeOf(key);
+};
+
 const toAdminRideRow = (ride) => {
   const requestCode = `REQ_${String(ride._id).slice(-12).toUpperCase()}`;
   const status = String(ride.status || '').toLowerCase();
@@ -6418,12 +6744,17 @@ const toAdminRideRow = (ride) => {
     date: ride.createdAt,
     userName: ride.userId?.name || 'Unknown User',
     driverName: ride.driverId?.name || 'Unassigned',
-    transportType: ride.driverId?.vehicleType || ride.vehicleIconType || 'Taxi',
+    transportType: rideVehicleLabel(ride, 'Taxi'),
+    vehicleCategory: rideVehicleCategory(ride),
     tripStatus,
     rideStatus: ride.status,
     liveStatus: ride.liveStatus,
     paymentOption: 'CASH',
     fare: Number(ride.fare || 0),
+    // Round-trip return leg (empty for one-way / wait-model rides).
+    returnMode: ride.returnMode || '',
+    returnStatus: ride.returnStatus || '',
+    returnScheduledAt: ride.returnScheduledAt || null,
     pickupLabel: formatRidePointLabel(ride.pickupLocation, 'Pickup'),
     dropLabel: formatRidePointLabel(ride.dropLocation, 'Drop'),
     pickupLocation: ride.pickupLocation,
@@ -6478,7 +6809,8 @@ const toAdminDeliveryRow = (ride) => {
     date: ride.createdAt,
     userName: ride.userId?.name || parcel.senderName || 'Unknown User',
     driverName: ride.driverId?.name || 'Unassigned',
-    transportType: ride.driverId?.vehicleType || ride.vehicleIconType || 'Parcel',
+    transportType: rideVehicleLabel(ride, 'Parcel'),
+    vehicleCategory: rideVehicleCategory(ride),
     tripStatus,
     rideStatus: ride.status,
     liveStatus: ride.liveStatus,
@@ -7021,6 +7353,200 @@ export const listIntercityTrips = async (query = {}) => {
   });
 };
 
+// Every round-trip booking, any status, for the admin Round Trip screen.
+export const listRoundTripRides = async (query = {}) => {
+  return listAdminRides({
+    query,
+    baseFilter: {
+      tripMode: 'round_trip',
+    },
+    variant: 'round_trip',
+    serializer: toAdminRideRow,
+  });
+};
+
+// Read-only full detail of one ride/delivery for the admin Trip/Delivery Details
+// page: rider, pickup/drop (with coords for the map), OTP, accepted driver, the
+// drivers who rejected (resolved to names) and a timeline. No writes.
+const pointLatLng = (point) => {
+  const [lng, lat] = point?.coordinates || [];
+  return Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
+    ? { lat: Number(lat), lng: Number(lng) }
+    : null;
+};
+
+export const getAdminRideDetail = async (rideId) => {
+  if (!mongoose.Types.ObjectId.isValid(String(rideId))) {
+    throw new ApiError(400, 'Invalid ride id');
+  }
+
+  const ride = await Ride.findById(rideId)
+    .populate('userId', 'name phone email')
+    .populate('driverId', 'name phone vehicleType vehicleNumber')
+    .lean();
+
+  if (!ride) {
+    throw new ApiError(404, 'Ride not found');
+  }
+
+  // Resolve rejected driver ids -> names/phones (current dispatch cycle).
+  const rejectedIds = (ride?.dispatchTracking?.rejectedDriverIds || [])
+    .map((id) => String(id || '').trim())
+    .filter(Boolean);
+  let rejectedBy = [];
+  if (rejectedIds.length) {
+    const drivers = await Driver.find({ _id: { $in: rejectedIds } })
+      .select('name phone')
+      .lean();
+    const byId = new Map(drivers.map((d) => [String(d._id), d]));
+    rejectedBy = rejectedIds.map((id) => ({
+      id,
+      name: byId.get(id)?.name || 'Unknown driver',
+      phone: byId.get(id)?.phone || '',
+    }));
+  }
+
+  const parcel = ride.parcel || {};
+  const serviceType = ride.serviceType || 'ride';
+  const distanceMeters = Number(ride.actualDistanceMeters || ride.estimatedDistanceMeters || 0);
+
+  // Round trip: surface the OTHER leg's full detail (the return for an onward, the
+  // onward for a return) so one screen shows the whole round trip — no navigating to a
+  // second page. A 'wait' round trip has no separate leg (single ride), so other stays null.
+  let roundTrip = null;
+  const isRtReturn = ride.legType === 'return' && ride.parentRideId;
+  const isRtOnward = ride.tripMode === 'round_trip';
+  if (isRtReturn || isRtOnward) {
+    const linkedId = isRtReturn ? ride.parentRideId : ride.returnRideId;
+    let other = null;
+    let onward = ride;
+    if (linkedId) {
+      const l = await Ride.findById(linkedId).populate('driverId', 'name phone vehicleType vehicleNumber').lean();
+      if (l) {
+        if (isRtReturn) onward = l;
+        const lDist = Number(l.actualDistanceMeters || l.estimatedDistanceMeters || 0);
+        other = {
+          id: String(l._id),
+          requestId: `REQ_${String(l._id).slice(-12).toUpperCase()}`,
+          legType: l.legType || (isRtReturn ? 'onward' : 'return'),
+          status: l.status || '',
+          pickup: l.pickupAddress || '',
+          drop: l.dropAddress || '',
+          fare: {
+            total: Number(l.fare || 0),
+            base: Number(l.baseFare || 0),
+            distanceKm: Math.round((lDist / 1000) * 100) / 100,
+            paymentMethod: String(l.paymentMethod || 'cash'),
+          },
+          driver: l.driverId
+            ? { id: String(l.driverId._id), name: l.driverId.name || '', phone: l.driverId.phone || '', vehicleNumber: l.driverId.vehicleNumber || '' }
+            : null,
+          timeline: [
+            { label: 'Requested', at: l.createdAt || null },
+            { label: 'Accepted', at: l.acceptedAt || null },
+            { label: 'Started', at: l.startedAt || null },
+            { label: 'Completed', at: l.completedAt || null },
+            { label: 'Cancelled', at: l.cancellation?.at || null },
+          ].filter((t) => t.at),
+        };
+      }
+    }
+    const thisDriverId = ride.driverId ? String(ride.driverId._id) : null;
+    const otherDriverId = other?.driver?.id || null;
+    roundTrip = {
+      thisLeg: isRtReturn ? 'return' : 'onward',
+      returnMode: onward?.returnMode || null,
+      returnStatus: onward?.returnStatus || null,
+      sameDriver: Boolean(thisDriverId && otherDriverId && thisDriverId === otherDriverId),
+      other,
+      combined: {
+        fareTotal: Number(ride.fare || 0) + Number(other?.fare?.total || 0),
+        distanceKm: Math.round((distanceMeters / 1000 + Number(other?.fare?.distanceKm || 0)) * 100) / 100,
+      },
+    };
+  }
+
+  return {
+    id: String(ride._id),
+    serviceType,
+    requestId: `${serviceType === 'parcel' ? 'DEL' : 'REQ'}_${String(ride._id).slice(-12).toUpperCase()}`,
+    status: ride.status || '',
+    liveStatus: ride.liveStatus || '',
+    roundTrip,
+    createdAt: ride.createdAt || null,
+    // Open ride pool (read-only): when the ride is parked in the pool, how long it stays open.
+    openPool: ride.isOpenPool
+      ? { active: true, enteredAt: ride.openPoolEnteredAt || null, expiresAt: ride.openPoolExpiresAt || null }
+      : null,
+    otp: ride.otp || '',
+    rider: ride.userId
+      ? { id: String(ride.userId._id), name: ride.userId.name || '', phone: ride.userId.phone || '', email: ride.userId.email || '' }
+      : null,
+    driver: ride.driverId
+      ? {
+          id: String(ride.driverId._id),
+          name: ride.driverId.name || '',
+          phone: ride.driverId.phone || '',
+          vehicleType: ride.driverId.vehicleType || '',
+          vehicleNumber: ride.driverId.vehicleNumber || '',
+        }
+      : null,
+    pickup: { address: ride.pickupAddress || '', coords: pointLatLng(ride.pickupLocation) },
+    drop: { address: ride.dropAddress || '', coords: pointLatLng(ride.dropLocation) },
+    fare: {
+      total: Number(ride.fare || 0),
+      base: Number(ride.baseFare || 0),
+      waitingCharge: Number(ride.waitingCharge || 0),
+      distanceKm: Math.round((distanceMeters / 1000) * 100) / 100,
+      paymentMethod: String(ride.paymentMethod || 'cash'),
+    },
+    dispatch: {
+      acceptedBy: ride.driverId
+        ? { id: String(ride.driverId._id), name: ride.driverId.name || '', at: ride.acceptedAt || ride.acceptSelfie?.capturedAt || null }
+        : null,
+      rejectedBy,
+      rejectedCount: rejectedBy.length,
+      notifiedCount: (ride?.dispatchTracking?.notifiedDriverIds || []).length,
+    },
+    parcel: serviceType === 'parcel'
+      ? {
+          category: parcel.category || '',
+          senderName: parcel.senderName || '',
+          receiverName: parcel.receiverName || '',
+          pickupProof: parcel.pickupProof?.imageUrl || '',
+          dropProof: parcel.dropProof?.imageUrl || '',
+          pickupSelfie: parcel.pickupSelfie?.imageUrl || '',
+          dropSelfie: parcel.dropSelfie?.imageUrl || '',
+        }
+      : null,
+    cancellation: ride.cancellation?.by
+      ? { by: ride.cancellation.by, at: ride.cancellation.at || null, reason: ride.cancellation.reason || '', fee: Number(ride.cancellation.fee || 0), feeStatus: ride.cancellation.feeStatus || 'none' }
+      : null,
+    timeline: [
+      { label: 'Requested', at: ride.createdAt || null },
+      { label: 'Accepted', at: ride.acceptedAt || ride.acceptSelfie?.capturedAt || null },
+      { label: 'Started', at: ride.startedAt || null },
+      { label: 'Completed', at: ride.completedAt || null },
+      { label: 'Cancelled', at: ride.cancellation?.at || null },
+    ].filter((t) => t.at),
+  };
+};
+
+// Admin cancels a ride/delivery (keeps the record, unlike deleteOngoingRide).
+// Reuses the tested cancelRideByAdmin flow: status -> cancelled, admin
+// attribution, wallet-hold release, goods-advance refund, driver freed, and
+// socket notifications to rider + drivers. Returns the refreshed detail.
+export const cancelAdminRide = async (rideId, { reason = '' } = {}) => {
+  if (!mongoose.Types.ObjectId.isValid(String(rideId))) {
+    throw new ApiError(400, 'Invalid ride id');
+  }
+  const ride = await cancelRideByAdmin(rideId, { reason });
+  if (!ride) {
+    throw new ApiError(404, 'Ride not found');
+  }
+  return getAdminRideDetail(rideId);
+};
+
 export const deleteOngoingRide = async (rideId) => {
   if (!mongoose.Types.ObjectId.isValid(String(rideId))) {
     throw new ApiError(400, 'Invalid ride id');
@@ -7454,8 +7980,25 @@ export const updateVehicleType = async (id, payload) => {
     vehicle.required_document_ids = normalizeVehicleDocumentIds(payload.required_document_ids).map(toObjectId);
   }
 
+  // Capability is the source of truth: when the catalog transport_type changes, every driver of this
+  // vehicle type is reconciled to the new capability (taxi→all taxi, delivery→all delivery, both→all
+  // taxi+delivery). This is the "change the vehicle, all its drivers follow" behaviour admins expect.
+  const transportTypeChanged = payload.transport_type !== undefined && vehicle.isModified('transport_type');
+  const newTransportType = vehicle.transport_type;
+
   await vehicle.save();
   publicVehicleCatalogCache = { value: null, expiresAt: 0 };
+
+  if (transportTypeChanged) {
+    const allowed = allowedServiceCategoriesForTransport(newTransportType);
+    const set = { serviceCategories: allowed };
+    const registerFor = registerForFromServiceCategories(allowed);
+    if (['taxi', 'delivery', 'both'].includes(registerFor)) {
+      set.registerFor = registerFor;
+    }
+    await Driver.updateMany({ vehicleTypeId: vehicle._id }, { $set: set });
+  }
+
   return vehicle.toObject();
 };
 
@@ -7464,6 +8007,12 @@ export const deleteVehicleType = async (id) => {
   if (!deleted) {
     throw new ApiError(404, 'Vehicle type not found');
   }
+  // Clean up its price rows too, else they linger as orphans (vehicle_type null → blank name in the list).
+  await SetPrice.deleteMany({ vehicle_type: id });
+  await SetPrice.updateMany(
+    { 'package_vehicle_prices.vehicle_type': id },
+    { $pull: { package_vehicle_prices: { vehicle_type: id } } },
+  );
   publicVehicleCatalogCache = { value: null, expiresAt: 0 };
   return true;
 };
@@ -8899,6 +9448,128 @@ export const getAdminEarnings = async (query = {}) => {
       paymentMethod: paymentFilter,
       search: searchFilter,
     },
+    ...buildPaginator(rows, Number(page) || 1, Number(limit) || 10),
+  };
+};
+
+const getRideCancelledDate = (ride) =>
+  formatAdminEarningDate(ride.cancellation?.at || ride.goodsAdvance?.forfeitedAt || ride.updatedAt || ride.createdAt);
+
+// What the platform/driver kept from one cancelled ride, and where it went. null = nothing kept.
+const resolveCancellationShare = (ride) => {
+  const serviceType = String(ride.serviceType || '').toLowerCase();
+
+  // Parcel: rider cancelled a paid advance; keptAmount is the kept share (admin or driver).
+  if (serviceType === 'parcel' && ride.goodsAdvance?.status === 'forfeited') {
+    const amount = Number(ride.goodsAdvance.keptAmount || 0);
+    if (amount <= 0) return null;
+    const keptTo = String(ride.goodsAdvance.keptTo || '').toLowerCase();
+    // Old rows (no keptTo): went to driver only if one was assigned and the rule routed the fee to the driver.
+    const toDriver = keptTo
+      ? keptTo === 'driver'
+      : Boolean(ride.driverId) && String(ride.cancellation?.feeGoesTo || '').toLowerCase() === 'driver';
+    return { amount, goesTo: toDriver ? 'driver' : 'admin', kind: 'parcel_advance', estimated: !keptTo };
+  }
+
+  // Taxi/other: a charged rider cancellation fee. feeGoesTo defaults to admin.
+  const fee = Number(ride.cancellation?.fee || 0);
+  if (ride.cancellation?.feeCharged && fee > 0) {
+    const toDriver = String(ride.cancellation.feeGoesTo || '').toLowerCase() === 'driver';
+    return { amount: fee, goesTo: toDriver ? 'driver' : 'admin', kind: 'cancellation_fee', estimated: false };
+  }
+
+  return null;
+};
+
+export const getCancellationEarnings = async (query = {}) => {
+  const { from, to, serviceType, goesTo, search, page = 1, limit = 10 } = query;
+
+  const startDate = from ? new Date(from) : null;
+  const endDate = to ? new Date(to) : null;
+  if (startDate && Number.isNaN(startDate.getTime())) throw new ApiError(400, 'Invalid from date');
+  if (endDate && Number.isNaN(endDate.getTime())) throw new ApiError(400, 'Invalid to date');
+  if (endDate) endDate.setHours(23, 59, 59, 999);
+
+  const rides = await Ride.find({
+    status: RIDE_STATUS.CANCELLED,
+    $or: [
+      { 'cancellation.feeCharged': true },
+      { 'goodsAdvance.status': 'forfeited', 'goodsAdvance.keptAmount': { $gt: 0 } },
+    ],
+  })
+    .sort({ 'cancellation.at': -1, updatedAt: -1, createdAt: -1 })
+    .populate('userId', 'name phone')
+    .populate({ path: 'driverId', select: 'name phone' })
+    .populate('vehicleTypeId', 'name type_name transport_type')
+    .lean();
+
+  const serviceTypeFilter = normalizeAdminEarningOption(serviceType).toLowerCase();
+  const goesToFilter = normalizeAdminEarningOption(goesTo).toLowerCase();
+  const searchFilter = normalizeAdminEarningOption(search).toLowerCase();
+
+  let rows = rides
+    .map((ride) => {
+      const share = resolveCancellationShare(ride);
+      if (!share) return null;
+
+      const cancelledDate = getRideCancelledDate(ride);
+      if (startDate && (!cancelledDate || cancelledDate < startDate)) return null;
+      if (endDate && (!cancelledDate || cancelledDate > endDate)) return null;
+
+      const vehicleDoc = ride.vehicleTypeId || {};
+      return {
+        id: String(ride._id),
+        requestId: `REQ_${String(ride._id).slice(-12).toUpperCase()}`,
+        cancelledAt: cancelledDate,
+        userName: ride.userId?.name || 'Unknown Rider',
+        userPhone: ride.userId?.phone || '',
+        driverName: ride.driverId?.name || 'Unassigned',
+        serviceType: ride.serviceType || 'ride',
+        vehicleName: vehicleDoc?.name || vehicleDoc?.type_name || 'Vehicle',
+        cancelledBy: ride.cancellation?.by || '',
+        reason: ride.cancellation?.reason || '',
+        amount: Number(share.amount.toFixed(2)),
+        goesTo: share.goesTo,
+        kind: share.kind,
+        estimated: share.estimated,
+        refundedToRider: Number(Number(ride.goodsAdvance?.refundedAmount || 0).toFixed(2)),
+      };
+    })
+    .filter(Boolean);
+
+  if (serviceTypeFilter) rows = rows.filter((r) => String(r.serviceType).toLowerCase() === serviceTypeFilter);
+  if (goesToFilter) rows = rows.filter((r) => r.goesTo === goesToFilter);
+  if (searchFilter) {
+    rows = rows.filter((r) =>
+      [r.requestId, r.userName, r.userPhone, r.driverName, r.serviceType, r.reason].some((v) =>
+        String(v || '').toLowerCase().includes(searchFilter),
+      ),
+    );
+  }
+
+  const totals = rows.reduce(
+    (acc, row) => {
+      acc.count += 1;
+      if (row.goesTo === 'admin') {
+        acc.totalAdminEarnings += row.amount;
+        if (String(row.serviceType).toLowerCase() === 'parcel') acc.adminFromParcel += row.amount;
+        else acc.adminFromTaxi += row.amount;
+      } else {
+        acc.totalDriverShare += row.amount;
+      }
+      acc.totalRefundedToRiders += row.refundedToRider;
+      return acc;
+    },
+    { count: 0, totalAdminEarnings: 0, totalDriverShare: 0, adminFromTaxi: 0, adminFromParcel: 0, totalRefundedToRiders: 0 },
+  );
+
+  const summary = Object.fromEntries(
+    Object.entries(totals).map(([k, v]) => [k, Number(v.toFixed(2))]),
+  );
+
+  return {
+    summary,
+    filters: { from: from || '', to: to || '', serviceType: serviceTypeFilter, goesTo: goesToFilter, search: searchFilter },
     ...buildPaginator(rows, Number(page) || 1, Number(limit) || 10),
   };
 };
@@ -11864,6 +12535,12 @@ export const getGeneralSettings = async (category) => {
     return { settings: { ...(createDefaultBusinessSettings().transport_ride || {}), ...section } };
   }
 
+  // Same for customization: older stored settings predate the round-trip rt_* keys, so merge defaults
+  // under the stored values (so the admin page and app bootstrap always see them).
+  if (businessKey === 'customization') {
+    return { settings: { ...(createDefaultBusinessSettings().customization || {}), ...section } };
+  }
+
   return { settings: section };
 };
 
@@ -11901,6 +12578,21 @@ export const updateGeneralSettings = async (category, payload) => {
         ? '1'
         : '0',
     };
+  }
+
+  // Open pool: when on, ride-live time (open_pool_duration_minutes, in minutes) must cover the
+  // driver-find time (maximum_time_for_find_drivers_for_regular_ride, in seconds), so the alert
+  // waves can never outlive the ride. Block saving an inverted pair.
+  if (category === 'transport-ride') {
+    const defaults = createDefaultBusinessSettings().transport_ride || {};
+    const merged = { ...defaults, ...(bizSettings.transport_ride || {}), ...newValues };
+    if (String(merged.open_pool_enabled) === '1') {
+      const liveSeconds = Number(merged.open_pool_duration_minutes) * 60;
+      const findSeconds = Number(merged.maximum_time_for_find_drivers_for_regular_ride);
+      if (Number.isFinite(liveSeconds) && Number.isFinite(findSeconds) && liveSeconds < findSeconds) {
+        throw new ApiError(400, 'Ride live time (open pool duration) cannot be less than the driver find time.');
+      }
+    }
   }
 
   if (appSettingsCategoryMap[category]) {

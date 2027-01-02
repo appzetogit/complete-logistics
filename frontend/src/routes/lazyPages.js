@@ -128,10 +128,12 @@ export const AdminLayout = lazy(() => import('../modules/admin/components/AdminL
 export const AdminLogin = lazy(() => import('../modules/admin/pages/auth/AdminLogin'));
 export const AdminDashboard = lazy(() => import('../modules/admin/pages/dashboard/MainDashboard'));
 export const AdminEarnings = lazy(() => import('../modules/admin/pages/dashboard/AdminEarnings'));
+export const AdminCancellationEarnings = lazy(() => import('../modules/admin/pages/dashboard/CancellationEarnings'));
 export const AdminChat = lazy(() => import('../modules/admin/pages/operations/Chat'));
 export const AdminTrips = lazy(() => import('../modules/admin/pages/operations/Trips'));
 export const AdminDeliveries = lazy(() => import('../modules/admin/pages/operations/Deliveries'));
 export const AdminOngoing = lazy(() => import('../modules/admin/pages/operations/Ongoing'));
+export const AdminRideDetails = lazy(() => import('../modules/admin/pages/operations/RideDetails'));
 export const AdminWalletPayment = lazy(() => import('../modules/admin/pages/wallet/WalletPayment'));
 export const AdminPaymentRefunds = lazy(() => import('../modules/admin/pages/wallet/PaymentRefunds'));
 export const AdminUserList = lazy(() => import('../modules/admin/pages/users/UserList'));
@@ -166,6 +168,7 @@ export const AdminEmployeeList = lazy(() => import('../modules/admin/pages/emplo
 export const AdminEmployeeCreate = lazy(() => import('../modules/admin/pages/employees/EmployeeCreate'));
 export const AdminEmployeeDetails = lazy(() => import('../modules/admin/pages/employees/EmployeeDetails'));
 export const AdminReferralDashboard = lazy(() => import('../modules/admin/pages/referrals/ReferralDashboard'));
+export const AdminReferralTransactions = lazy(() => import('../modules/admin/pages/referrals/ReferralTransactions'));
 export const AdminUserReferralSettings = lazy(() => import('../modules/admin/pages/referrals/UserReferralSettings'));
 export const AdminDriverReferralSettings = lazy(() => import('../modules/admin/pages/referrals/DriverReferralSettings'));
 export const AdminReferralTranslation = lazy(() => import('../modules/admin/pages/referrals/ReferralTranslation'));
@@ -184,6 +187,8 @@ export const AdminCreatePackagePrice = lazy(() => import('../modules/admin/pages
 export const AdminDriverIncentive = lazy(() => import('../modules/admin/pages/price-management/DriverIncentive'));
 export const AdminSurgePricing = lazy(() => import('../modules/admin/pages/price-management/SurgePricing'));
 export const AdminVehicleType = lazy(() => import('../modules/admin/pages/price-management/VehicleType'));
+export const AdminBidding = lazy(() => import('../modules/admin/pages/price-management/Bidding'));
+export const AdminRoundTrip = lazy(() => import('../modules/admin/pages/operations/RoundTrip'));
 export const AdminRentalVehicleTypes = lazy(() => import('../modules/admin/pages/price-management/RentalVehicleTypes'));
 export const AdminRentalCommissionManager = lazy(() => import('../modules/admin/pages/price-management/RentalCommissionManager'));
 export const AdminRentalTracking = lazy(() => import('../modules/admin/pages/price-management/RentalTracking'));
@@ -234,6 +239,7 @@ export const AdminGlobalSettings = lazy(() => import('../modules/admin/pages/set
 export const AdminGeneralSettings = lazy(() => import('../modules/admin/pages/settings/GeneralSettings'));
 export const AdminCustomizationSettings = lazy(() => import('../modules/admin/pages/settings/CustomizationSettings'));
 export const AdminTransportRideSettings = lazy(() => import('../modules/admin/pages/settings/TransportRideSettings'));
+export const AdminGoodsAdvanceSettings = lazy(() => import('../modules/admin/pages/settings/GoodsAdvanceSettings'));
 export const AdminBidRideSettings = lazy(() => import('../modules/admin/pages/settings/BidRideSettings'));
 export const AdminWalletSettings = lazy(() => import('../modules/admin/pages/settings/WalletSettings'));
 export const AdminTipSettings = lazy(() => import('../modules/admin/pages/settings/TipSettings'));
@@ -253,6 +259,7 @@ export const AdminSupportTicketTitle = lazy(() => import('../modules/admin/pages
 export const AdminSupportTickets = lazy(() => import('../modules/admin/pages/support/SupportTickets'));
 export const AdminJobPositions = lazy(() => import('../modules/admin/pages/careers/JobPositions'));
 export const AdminCareerApplications = lazy(() => import('../modules/admin/pages/careers/CareerApplications'));
+export const AdminContactMessages = lazy(() => import('../modules/admin/pages/contact/ContactMessages'));
 export const AdminUserReport = lazy(() => import('../modules/admin/pages/reports/UserReport'));
 export const AdminDriverReport = lazy(() => import('../modules/admin/pages/reports/DriverReport'));
 export const AdminDriverDutyReport = lazy(() => import('../modules/admin/pages/reports/DriverDutyReport'));

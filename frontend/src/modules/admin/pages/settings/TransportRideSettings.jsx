@@ -61,10 +61,21 @@ const TransportRideSettings = () => {
 
   const radiusError = validateRadius(settings);
   const customRadiusOn = String(settings.allow_driver_custom_search_radius ?? '0') === '1';
+  const openPoolOn = String(settings.open_pool_enabled ?? '0') === '1';
+  // Open pool on: ride-live (minutes) must cover driver-find (seconds), else alerts outlive the ride.
+  const openPoolTimeError = openPoolOn
+    && Number(settings.open_pool_duration_minutes) * 60 < Number(settings.maximum_time_for_find_drivers_for_regular_ride)
+    ? 'Ride live time (open pool minutes) cannot be less than the driver find time (seconds).'
+    : '';
 
   const handleUpdate = async () => {
     if (radiusError) {
       toast.error(radiusError);
+      return;
+    }
+
+    if (openPoolTimeError) {
+      toast.error(openPoolTimeError);
       return;
     }
 
@@ -189,6 +200,57 @@ const TransportRideSettings = () => {
                </div>
              </div>
 
+             {/* Open Ride Pool */}
+             <div className="mb-8 rounded-xl border border-gray-200 overflow-hidden">
+               <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-3 bg-gray-50/60">
+                 <div className="w-1 h-5 bg-yellow-400 rounded-full"></div>
+                 <h4 className="text-[13px] font-bold text-gray-700 uppercase tracking-tight">Open Ride Pool</h4>
+               </div>
+               <div className="p-5 space-y-5">
+                 <p className="text-sm text-gray-500">
+                   When on, a request that no driver accepts is not cancelled — it stays in an open pool that any
+                   eligible driver can accept from their app, until the duration below passes. When off, the current
+                   flow is unchanged (the request is cancelled once no driver accepts).
+                 </p>
+
+                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50/50 px-4 py-3">
+                   <div>
+                     <p className="text-sm font-semibold text-gray-900">Enable Open Ride Pool</p>
+                     <p className="text-xs text-gray-500 mt-0.5">
+                       {openPoolOn
+                         ? 'On: unaccepted requests move to the open pool and stay available for the duration below.'
+                         : 'Off: unaccepted requests are cancelled (current behaviour).'}
+                     </p>
+                   </div>
+                   <button
+                     type="button"
+                     role="switch"
+                     aria-checked={openPoolOn}
+                     onClick={() => handleChange('open_pool_enabled', openPoolOn ? '0' : '1')}
+                     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${openPoolOn ? 'bg-yellow-400' : 'bg-gray-300'}`}
+                   >
+                     <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${openPoolOn ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                   </button>
+                 </div>
+
+                 <div className="sm:max-w-xs">
+                   <InputField
+                      label="Ride live time (minutes)"
+                      name="open_pool_duration_minutes"
+                      value={settings.open_pool_duration_minutes ?? '30'}
+                      onChange={handleChange}
+                      type="number"
+                   />
+                   <p className="text-xs text-gray-500 mt-1">
+                     How long a ride stays alive and visible in drivers' Available Rides list, then auto-cancels. Must be ≥ the driver find time.
+                   </p>
+                   {openPoolTimeError && (
+                     <p className="text-xs text-red-600 mt-1 font-medium">{openPoolTimeError}</p>
+                   )}
+                 </div>
+               </div>
+             </div>
+
              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-6">
                 {/* Left Column */}
                 <div className="space-y-6">
@@ -204,13 +266,16 @@ const TransportRideSettings = () => {
                       </select>
                    </div>
 
-                   <InputField 
-                      label="Maximum Time For Find Drivers For Regular Ride" 
-                      name="maximum_time_for_find_drivers_for_regular_ride" 
-                      value={settings.maximum_time_for_find_drivers_for_regular_ride} 
-                      onChange={handleChange} 
-                      type="number" 
+                   <InputField
+                      label="Driver find time (seconds)"
+                      name="maximum_time_for_find_drivers_for_regular_ride"
+                      value={settings.maximum_time_for_find_drivers_for_regular_ride}
+                      onChange={handleChange}
+                      type="number"
                    />
+                   <p className="text-xs text-gray-500 -mt-4">
+                     How long drivers are actively alerted/pinged for a ride (the alert waves). With open pool on, keep this ≤ ride live time.
+                   </p>
 
                    <InputField 
                       label="Trip Accept/Reject Duration For Driver in Seconds" 
@@ -263,26 +328,6 @@ const TransportRideSettings = () => {
                       </select>
                    </div>
 
-                   <div className="space-y-1.5">
-                      <label className="text-sm font-medium text-gray-700 block ml-0.5">Goods Advance Refund Goes To</label>
-                      <select
-                       value={settings.goods_advance_refund_to ?? 'refund_wallet'}
-                       onChange={(e) => handleChange('goods_advance_refund_to', e.target.value)}
-                       className="w-full bg-white border border-gray-200 rounded-lg py-2.5 px-4 text-sm text-gray-900 focus:border-yellow-400 focus:ring-1 focus:ring-yellow-400 transition-all outline-none shadow-sm"
-                      >
-                         <option value="wallet">Rider wallet (spendable)</option>
-                         <option value="refund_wallet">Refund wallet (rider moves it)</option>
-                         <option value="source">Back to the original payment</option>
-                      </select>
-                   </div>
-
-                   <InputField 
-                      label="Goods Advance Kept When Rider Cancels (% of fare, 0 = refund all)" 
-                      name="goods_advance_cancel_keep_percent" 
-                      value={settings.goods_advance_cancel_keep_percent ?? '15'} 
-                      onChange={handleChange} 
-                      type="number" 
-                   />
 
                    <div className="space-y-1.5">
                       <label className="text-sm font-medium text-gray-700 block ml-0.5">Driver Cancel Compensation Goes To</label>

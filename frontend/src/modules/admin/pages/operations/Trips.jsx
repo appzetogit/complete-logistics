@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Filter, MoreVertical, Search, Loader2, ChevronRight, Menu, X, Eye, UserPlus, MapPin, XCircle, FileText } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { adminService } from '../../services/adminService';
+import toast from 'react-hot-toast';
 import ExportButton, { fetchAllPages } from '../../components/ExportButton';
 
 const STATUS_STYLES = {
@@ -44,6 +46,7 @@ const normalizeRow = (row = {}) => ({
   userName: row.userName || row.user_name || row.customer_name || row.user?.name || '--',
   driverName: row.driverName || row.driver_name || row.driver?.name || '--',
   transportType: row.transportType || row.transport_type || row.service_type || row.module || '--',
+  vehicleCategory: String(row.vehicleCategory || row.transportType || row.transport_type || '').toLowerCase(),
   tripStatus: String(row.tripStatus || row.trip_status || row.status || '').toUpperCase(),
   paymentOption: String(row.paymentOption || row.payment_option || row.payment_method || 'CASH').toUpperCase(),
   acceptSelfieUrl: row.acceptSelfieUrl || row.accept_selfie_url || '',
@@ -177,7 +180,7 @@ const handlePrintInvoice = (trip) => {
 };
 
 // Use Portal for dropdowns or handle within table row? Handling relative to table row.
-const ActionMenu = ({ row, onViewDetails, onPrintInvoice }) => {
+const ActionMenu = ({ row, onViewDetails, onPrintInvoice, onTrack, onCancel }) => {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -213,20 +216,16 @@ const ActionMenu = ({ row, onViewDetails, onPrintInvoice }) => {
           >
             <Eye size={14} /> View Details
           </button>
-          <button 
-            disabled={isCompleted || isCancelled || isOngoing || hasDriver}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-700"
-          >
-            <UserPlus size={14} /> Assign Driver
-          </button>
-          <button 
-            disabled={!isOngoing}
-            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-700"
+          {/* Assign Driver hidden for now (feature pending) */}
+          <button
+            onClick={() => { setIsOpen(false); onTrack(); }}
+            className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-yellow-50 hover:text-yellow-900 flex items-center gap-2"
           >
             <MapPin size={14} /> Track Trip
           </button>
-          <button 
+          <button
             disabled={isCompleted || isCancelled}
+            onClick={() => { setIsOpen(false); onCancel(row); }}
             className="w-full text-left px-4 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-white"
           >
             <XCircle size={14} /> Cancel Trip
@@ -244,6 +243,7 @@ const ActionMenu = ({ row, onViewDetails, onPrintInvoice }) => {
 };
 
 const Trips = () => {
+  const navigate = useNavigate();
   const [selectedTrip, setSelectedTrip] = useState(null);
   const [activeTab, setActiveTab] = useState('All');
   const [searchInput, setSearchInput] = useState('');
@@ -331,10 +331,22 @@ const Trips = () => {
     loadRows();
   }, [loadRows]);
 
+  const handleCancel = async (row) => {
+    const confirmed = window.confirm(`Cancel trip ${row.requestId || ''}? The rider and driver will be notified. This cannot be undone.`);
+    if (!confirmed) return;
+    try {
+      await adminService.cancelRide(row.id);
+      toast.success('Trip cancelled');
+      loadRows();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to cancel trip');
+    }
+  };
+
   // Frontend Filtering
   const filteredRows = useMemo(() => {
     return rows.filter(row => {
-      if (activeFilters.transportType && row.transportType.toLowerCase() !== activeFilters.transportType.toLowerCase()) return false;
+      if (activeFilters.transportType && row.vehicleCategory !== activeFilters.transportType.toLowerCase()) return false;
       if (activeFilters.paymentOption && row.paymentOption.toLowerCase() !== activeFilters.paymentOption.toLowerCase()) return false;
       if (activeFilters.driverAssigned === 'assigned' && row.driverName === '--') return false;
       if (activeFilters.driverAssigned === 'unassigned' && row.driverName !== '--') return false;
@@ -487,10 +499,10 @@ const Trips = () => {
                     className="w-full h-8 border border-gray-200 rounded-md bg-gray-50 px-2 text-xs outline-none focus:border-yellow-400"
                   >
                     <option value="">All Types</option>
-                    <option value="taxi">Taxi</option>
+                    <option value="bike">Bike / Scooty</option>
                     <option value="auto">Auto</option>
-                    <option value="bike">Bike</option>
-                    <option value="bus">Bus</option>
+                    <option value="car">Car</option>
+                    <option value="truck">Truck</option>
                   </select>
                 </div>
                 
@@ -598,7 +610,9 @@ const Trips = () => {
                       <td className="px-4 py-2 text-right">
                         <ActionMenu 
                           row={row} 
-                          onViewDetails={() => setSelectedTrip(row)} 
+                          onViewDetails={() => navigate(`/admin/rides/${row.id}`)}
+                          onTrack={() => navigate(`/admin/rides/${row.id}`)}
+                          onCancel={handleCancel}
                           onPrintInvoice={() => handlePrintInvoice(row)}
                         />
                       </td>

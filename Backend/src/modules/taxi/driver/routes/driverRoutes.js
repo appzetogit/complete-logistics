@@ -42,6 +42,8 @@ import {
   updateBusDriverLiveLocation,
   updateBusDriverLiveTripStatus,
   getCurrentDriver,
+  getMyEmployeeCode,
+  attachMyEmployeeCode,
   getPoolingDriverBookings,
   getBusDriverSeatLayout,
   listBusDriverBookings,
@@ -118,7 +120,8 @@ import {
   uploadPoolingOnboardingImageRequest,
 } from "../controllers/driverController.js";
 import { triggerDriverSosAlert } from '../../safety/controllers/safetyController.js';
-import { getOpenRideOffersForDriver } from '../../services/dispatchService.js';
+import { getOpenRideOffersForDriver, getOpenPoolRidesForDriver } from '../../services/dispatchService.js';
+import { getTransportRideSettings } from '../../services/transportSettingsService.js';
 import { getDriverPerformance } from '../services/driverPerformanceService.js';
 import { getMyReferral, getMyReferralHistory } from '../../referral/controllers/referralController.js';
 import { getServiceRadius, updateServiceRadius } from '../controllers/driverRadiusController.js';
@@ -169,6 +172,24 @@ driverRouter.get(
     res.json({ success: true, data: { results, total: results.length } });
   }),
 );
+// Open ride pool: unassigned live rides any eligible driver may accept (admin open_pool_enabled).
+// Ignores notifiedDriverIds — any eligible driver sees the list; accept reuses the normal flow.
+driverRouter.get(
+  "/open-rides",
+  authenticate(["driver"]),
+  asyncHandler(async (req, res) => {
+    const [settings, results] = await Promise.all([
+      getTransportRideSettings().catch(() => ({})),
+      getOpenPoolRidesForDriver(req.auth.sub),
+    ]);
+    // openPoolEnabled lets the driver app show the "Available Rides" entry only when the admin
+    // has the feature on (independent of whether the list is currently empty).
+    res.json({
+      success: true,
+      data: { results, total: results.length, openPoolEnabled: String(settings?.open_pool_enabled) === '1' },
+    });
+  }),
+);
 // "Your Performance": day streak and ride counts (completed rides, IST days, weeks from Monday).
 driverRouter.get(
   "/performance",
@@ -189,6 +210,16 @@ driverRouter.get(
   "/referrals/history",
   authenticate(["driver"], { allowPending: true }),
   asyncHandler(getMyReferralHistory("driver")),
+);
+driverRouter.get(
+  "/me/employee-code",
+  authenticate(["driver"], { allowPending: true }),
+  asyncHandler(getMyEmployeeCode),
+);
+driverRouter.post(
+  "/me/employee-code",
+  authenticate(["driver"], { allowPending: true }),
+  asyncHandler(attachMyEmployeeCode),
 );
 driverRouter.get(
   "/me",

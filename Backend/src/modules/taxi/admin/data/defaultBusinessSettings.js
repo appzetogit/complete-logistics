@@ -23,6 +23,19 @@ export const createDefaultBusinessSettings = () => ({
     enable_waze_navigation: '1',
     show_instant_ride_feature_on_mobile_app: '1',
     enable_outstation_round_trip: '1',
+    // --- Round Trip rules (admin-configurable; apps read via bootstrap) ---
+    rt_fare_mode: 'split', // 'split' = 2x distance total split across legs; 'full_each' = full one-way per leg
+    rt_return_modes: 'scheduled,on_demand', // which return options the rider sees (wait-mode removed)
+    rt_same_driver_first: '1', // offer the return to the onward driver before the open pool
+    rt_reminder_lead_min: '15', // minutes before a scheduled leg to remind the assigned driver
+    rt_free_cancel_window_min: '0', // 0 = full refund only before a driver accepts
+    rt_return_cancel_fee_early: '0', // fee when cancelling the return before a driver is dispatched
+    rt_return_cancel_fee_late: '20', // fee when cancelling after the return driver is assigned/en route
+    rt_cancel_fee_type: 'percentage', // 'percentage' | 'flat'
+    rt_cancel_fee_goes_to: 'driver', // 'driver' | 'admin'
+    rt_pickup_timeout_hours: '12', // on-demand: auto-cancel the return if "Pick me up" is not tapped in time
+    rt_auto_cancel_refund_pct: '100', // refund % of the return fare on auto-cancel
+    rt_driver_cancel_fee: '30', // charged to the driver if they cancel the return
     show_incentive_feature_for_driver: '1',
     enable_driver_loyalty: '1',
     enable_country_restrict_on_map: '1',
@@ -70,6 +83,8 @@ export const createDefaultBusinessSettings = () => ({
     driver_daily_cancel_limit: '3',
     // Goods (parcel) bookings need this % paid online before dispatch (0 = no advance).
     goods_advance_percent: '20',
+    // Goods vehicle type ids (comma-separated) the advance applies to. Empty = no advance on any vehicle.
+    goods_advance_vehicle_type_ids: '',
     // Where a refunded advance goes: refund_wallet | wallet (spendable balance) | source (original Razorpay payment).
     goods_advance_refund_to: 'refund_wallet',
     // Rider cancels after paying the advance: this % of the FARE is kept (never more than the advance) and the
@@ -117,6 +132,11 @@ export const createDefaultBusinessSettings = () => ({
     max_dist_secondary_ride: '2',
     enable_my_route_booking_feature: '0',
     how_many_times_a_driver_can_enable_the_my_route_booking_per_day: '1',
+    // Open ride pool: '1' = a request no driver accepts goes into an open pool that any
+    // eligible driver can accept from their app (instead of being cancelled). '0' = current flow.
+    open_pool_enabled: '0',
+    // Global duration (minutes) an open-pool ride stays available before it auto-cancels.
+    open_pool_duration_minutes: '30',
   },
   bid_ride: {
     bidding_low_percentage: '10',

@@ -21,7 +21,7 @@ import { User } from '../user/models/User.js';
 import { UserWallet } from '../user/models/UserWallet.js';
 import { consumeUserSubscriptionRide, resolveApplicableUserSubscription } from '../user/services/subscriptionService.js';
 import { consumeFreeRide, resolveFreeRideForNewRide } from '../user/services/freeRideService.js';
-import { assertDriverNotCancelBlocked } from '../driver/services/driverCancelService.js';
+import { assertDriverNotCancelBlocked, assertDriverNotSuspended } from '../driver/services/driverCancelService.js';
 import {
   getRemainingFare,
   resolveGoodsAdvanceForNewRide,
@@ -30,7 +30,7 @@ import {
 import { applyPromoToRideInTransaction } from './promoService.js';
 import { UNPAID_COLLECTION_FILTER, canRidePayOnline, rideFareDue } from './ridePaymentState.js';
 import { getTipSettings } from './appSettingsService.js';
-import { getBidRideSettings, getTransportRideSettings } from './transportSettingsService.js';
+import { getBidRideSettings, getCustomizationSettings, getTransportRideSettings } from './transportSettingsService.js';
 import {
   captureRideWalletPayment,
   holdWalletForRide,
@@ -870,6 +870,26 @@ const normalizeRideTransportType = (value = 'taxi') => {
   return normalized;
 };
 
+// Same fail-open service-category gate used by dispatch (matchingService.buildServiceCategoryGate):
+// block a configured driver from the other service, but never a driver with no taxi/delivery marker.
+const buildServiceCategoryAcceptGate = (ride) => {
+  const serviceType = String(ride?.serviceType || '').trim().toLowerCase();
+  if (serviceType === 'intercity') return null;
+  const serviceCategory = serviceType === 'parcel' ? 'delivery' : 'taxi';
+  return {
+    $or: [
+      { serviceCategories: serviceCategory },
+      { serviceCategories: { $nin: ['taxi', 'delivery'] } },
+    ],
+  };
+};
+
+const withServiceCategoryGate = (ride, vehicleFilter) => {
+  const gate = buildServiceCategoryAcceptGate(ride);
+  if (!gate) return vehicleFilter;
+  return { $and: [vehicleFilter, gate] };
+};
+
 const buildDriverVehicleAcceptFilter = async (ride) => {
   const vehicleTypeIds = normalizeVehicleTypeIds(ride.dispatchVehicleTypeIds || [], ride.vehicleTypeId);
 
@@ -891,10 +911,41 @@ const buildDriverVehicleAcceptFilter = async (ride) => {
         : []),
     ];
 
-    return clauses.length > 1 ? { $or: clauses } : clauses[0] || {};
+    return withServiceCategoryGate(ride, clauses.length > 1 ? { $or: clauses } : clauses[0] || {});
   }
 
-  return { vehicleTypeId: { $in: vehicleTypeIds } };
+  return withServiceCategoryGate(ride, { vehicleTypeId: { $in: vehicleTypeIds } });
+};
+
+// Inverse of buildDriverVehicleAcceptFilter: does THIS driver's vehicle qualify for the ride?
+// Used by the open-pool listing so a driver only sees rides their vehicle can take. A ride with
+// no vehicle constraint is open to everyone (same as the filter returning {}).
+export const isDriverEligibleForRideVehicle = (driver, ride) => {
+  // Service-category gate (fail-open, mirrors buildServiceCategoryAcceptGate): hide a configured
+  // driver's cross-service rides, but never gate a driver with no explicit taxi/delivery marker.
+  const serviceType = String(ride?.serviceType || '').trim().toLowerCase();
+  if (serviceType !== 'intercity') {
+    const needed = serviceType === 'parcel' ? 'delivery' : 'taxi';
+    const cats = Array.isArray(driver?.serviceCategories) ? driver.serviceCategories.map(String) : [];
+    const hasMarker = cats.includes('taxi') || cats.includes('delivery');
+    if (hasMarker && !cats.includes(needed)) {
+      return false;
+    }
+  }
+
+  const vehicleTypeIds = normalizeVehicleTypeIds(ride?.dispatchVehicleTypeIds || [], ride?.vehicleTypeId).map(String);
+  if (vehicleTypeIds.length) {
+    return Boolean(driver?.vehicleTypeId) && vehicleTypeIds.includes(String(driver.vehicleTypeId));
+  }
+
+  const rideKeys = new Set(
+    [ride?.vehicleIconType, ride?.vehicleType].map(normalizeVehicleKey).filter(Boolean),
+  );
+  if (!rideKeys.size) {
+    return true;
+  }
+  const driverKeys = [driver?.vehicleType, driver?.vehicleIconType].map(normalizeVehicleKey).filter(Boolean);
+  return driverKeys.some((key) => rideKeys.has(key));
 };
 
 const syncDeliveryWithRide = async (ride) => {
@@ -949,6 +1000,9 @@ export const createRideRecord = async ({
   paymentMethod,
   serviceType,
   tripMode,
+  returnMode,
+  returnScheduledAt,
+  returnFare,
   parcel,
   intercity,
   promo_code,
@@ -984,7 +1038,7 @@ export const createRideRecord = async ({
     throw new ApiError(400, 'fare must be a positive number or zero');
   }
 
-  const dispatchVehicleTypeIds = normalizeVehicleTypeIds(vehicleTypeIds, vehicleTypeId);
+  let dispatchVehicleTypeIds = normalizeVehicleTypeIds(vehicleTypeIds, vehicleTypeId);
 
   if (dispatchVehicleTypeIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) {
     throw new ApiError(400, 'vehicleTypeId is invalid');
@@ -992,8 +1046,16 @@ export const createRideRecord = async ({
 
   const primaryVehicleTypeId = dispatchVehicleTypeIds[0] || null;
   const primaryVehicle = primaryVehicleTypeId
-    ? await Vehicle.findById(primaryVehicleTypeId).select('icon_types name icon map_icon image dispatch_type admin_commission_type_from_driver admin_commission_from_driver admin_commission_type_for_owner admin_commission_for_owner').lean()
+    ? await Vehicle.findById(primaryVehicleTypeId).select('supported_other_vehicle_types icon_types name icon map_icon image dispatch_type admin_commission_type_from_driver admin_commission_from_driver admin_commission_type_for_owner admin_commission_for_owner').lean()
     : null;
+  // A vehicle can list other vehicle types whose drivers may also serve its rides (e.g. a 'both'
+  // scooty duplicated as taxi + parcel). Fare/commission stay on the primary vehicle; only the
+  // driver-eligibility list widens, and only to active vehicles.
+  const supportedVehicleTypeIds = (primaryVehicle?.supported_other_vehicle_types || []).map(String);
+  if (supportedVehicleTypeIds.length) {
+    const activeSupported = await Vehicle.find({ _id: { $in: supportedVehicleTypeIds }, status: 1 }).select('_id').lean();
+    dispatchVehicleTypeIds = [...new Set([...dispatchVehicleTypeIds, ...activeSupported.map((v) => String(v._id))])];
+  }
   // Take the first value that is a reference rather than the image itself. A
   // data: URL here lands in this ride and in the delivery synced from it, so a
   // single 3 MB vehicle icon would be re-stored on every booking.
@@ -1121,6 +1183,18 @@ export const createRideRecord = async ({
 
   const promoCode = typeof promo_code === 'string' ? promo_code.trim() : '';
   const normalizedScheduledAt = normalizeScheduledAt(scheduledAt);
+  // Round-trip leg setup. A round trip = two linked rides. 'wait' stays a single ride
+  // (driver waits at the destination, case 1); 'scheduled'/'on_demand' make this the
+  // ONWARD leg, and a linked return leg is created when it completes.
+  const isRoundTrip = String(tripMode || '').toLowerCase() === 'round_trip';
+  const normalizedTripMode = isRoundTrip ? 'round_trip' : 'one_way';
+  // wait-mode removed: only scheduled/on_demand are valid. A stray 'wait' (old app) falls back to ''.
+  const normalizedReturnMode = isRoundTrip && ['scheduled', 'on_demand'].includes(String(returnMode || '').toLowerCase())
+    ? String(returnMode).toLowerCase()
+    : '';
+  const resolvedLegType = normalizedReturnMode === 'scheduled' || normalizedReturnMode === 'on_demand' ? 'onward' : '';
+  const normalizedReturnScheduledAt = normalizedReturnMode === 'scheduled' ? normalizeScheduledAt(returnScheduledAt) : null;
+  const normalizedReturnFare = Number(returnFare || 0) > 0 ? Math.round(Number(returnFare) * 100) / 100 : 0;
   // Free rides take priority over subscriptions. Negotiated (bidding) rides are
   // never free: their fare can rise after booking, past what was covered.
   const freeRide = pricingNegotiationMode === 'none'
@@ -1180,6 +1254,7 @@ export const createRideRecord = async ({
     fare: effectiveStartingFare,
     waived: freeRide.covered || isSubscriptionCovered,
     requestedPercent: advancePercent,
+    vehicleTypeId: primaryVehicleTypeId,
   });
   const effectiveFreeRide = freeRide.covered
     ? {
@@ -1240,7 +1315,11 @@ export const createRideRecord = async ({
       vehicleIconType: resolvedVehicleIconType,
       vehicleIconUrl: resolvedVehicleIconUrl,
       serviceType: normalizedServiceType,
-      tripMode: String(tripMode || '').toLowerCase() === 'round_trip' ? 'round_trip' : 'one_way',
+      tripMode: normalizedTripMode,
+      legType: resolvedLegType,
+      returnMode: normalizedReturnMode,
+      returnScheduledAt: normalizedReturnScheduledAt,
+      returnFare: normalizedReturnFare,
       pickupLocation: toPoint(pickupCoords, 'pickup'),
       pickupAddress: normalizeAddress(pickupAddress),
       dropLocation: toPoint(dropCoords, 'drop'),
@@ -1301,6 +1380,11 @@ export const createRideRecord = async ({
             vehicleIconType: resolvedVehicleIconType,
             vehicleIconUrl: resolvedVehicleIconUrl,
             serviceType: normalizedServiceType,
+            tripMode: normalizedTripMode,
+            legType: resolvedLegType,
+            returnMode: normalizedReturnMode,
+            returnScheduledAt: normalizedReturnScheduledAt,
+            returnFare: normalizedReturnFare,
             pickupLocation: toPoint(pickupCoords, 'pickup'),
             pickupAddress: normalizeAddress(pickupAddress),
             dropLocation: toPoint(dropCoords, 'drop'),
@@ -1593,6 +1677,78 @@ export const serializeRidePaymentState = (ride) => {
   };
 };
 
+// --- Round-trip return leg ---
+// Create the linked return leg (drop -> pickup, swapped) for a completed onward ride and
+// dispatch it. A scheduled return carries its scheduledAt (dispatch fires at that time); an
+// on-demand return carries none (dispatch now). Shared by ride completion and "Pick me up".
+const createAndDispatchReturnLeg = async (parentRide) => {
+  const returnRide = await createRideRecord({
+    userId: parentRide.userId,
+    pickupCoords: parentRide.dropLocation?.coordinates,
+    dropCoords: parentRide.pickupLocation?.coordinates,
+    pickupAddress: parentRide.dropAddress,
+    dropAddress: parentRide.pickupAddress,
+    fare: Number(parentRide.returnFare || 0),
+    estimatedDistanceMeters: parentRide.estimatedDistanceMeters,
+    estimatedDurationMinutes: parentRide.estimatedDurationMinutes,
+    vehicleTypeId: parentRide.vehicleTypeId,
+    paymentMethod: parentRide.paymentMethod,
+    serviceType: parentRide.serviceType,
+    tripMode: 'one_way',
+    service_location_id: parentRide.service_location_id,
+    transport_type: parentRide.transport_type,
+    scheduledAt: parentRide.returnMode === 'scheduled' ? parentRide.returnScheduledAt : null,
+  });
+  // Same-driver-first (admin rt_same_driver_first): offer the return to the onward driver before the
+  // open pool (dispatchAttempt). Off -> preferredDriverId stays null and it goes straight to the pool.
+  const custom = await getCustomizationSettings().catch(() => ({}));
+  const sameDriverFirst = String(custom?.rt_same_driver_first ?? '1') === '1';
+  await Ride.updateOne(
+    { _id: returnRide._id },
+    { $set: { legType: 'return', parentRideId: parentRide._id, preferredDriverId: sameDriverFirst ? (parentRide.driverId || null) : null } },
+  );
+  await Ride.updateOne({ _id: parentRide._id }, { $set: { returnRideId: returnRide._id, returnStatus: 'dispatched' } });
+  const { startDispatchFlow } = await import('./dispatchService.js');
+  await startDispatchFlow(returnRide);
+  return returnRide;
+};
+
+// Rider taps "Pick me up": create + dispatch the on-demand return leg now.
+export const requestReturnLeg = async ({ rideId, userId }) => {
+  const parentRide = await Ride.findOne({ _id: rideId, userId });
+  if (!parentRide) {
+    throw new ApiError(404, 'Ride not found');
+  }
+  if (parentRide.tripMode !== 'round_trip' || parentRide.legType !== 'onward' || parentRide.returnMode !== 'on_demand') {
+    throw new ApiError(409, 'This ride has no on-demand return to request');
+  }
+  if (parentRide.returnRideId) {
+    throw new ApiError(409, 'The return has already been requested');
+  }
+  if (parentRide.status !== RIDE_STATUS.COMPLETED) {
+    throw new ApiError(409, 'You can request the return only after the first trip ends');
+  }
+  const returnRide = await createAndDispatchReturnLeg(parentRide);
+  return populateRideRealtime(returnRide._id);
+};
+
+// Rider cancels a return that has not been requested yet (no return leg exists). A return leg
+// that is already dispatched is a normal ride, cancelled through the usual cancel endpoint.
+export const cancelReturnRequest = async ({ rideId, userId }) => {
+  const parentRide = await Ride.findOne({ _id: rideId, userId });
+  if (!parentRide) {
+    throw new ApiError(404, 'Ride not found');
+  }
+  if (parentRide.returnRideId) {
+    throw new ApiError(409, 'The return trip is already booked; cancel it from the return ride.');
+  }
+  if (parentRide.tripMode !== 'round_trip' || !['on_demand', 'scheduled'].includes(parentRide.returnMode)) {
+    throw new ApiError(409, 'This ride has no pending return to cancel');
+  }
+  await Ride.updateOne({ _id: parentRide._id }, { $set: { returnStatus: 'cancelled' } });
+  return { rideId: String(parentRide._id), returnStatus: 'cancelled' };
+};
+
 export const serializeRideRealtime = (ride, { audience = RIDE_AUDIENCE.USER } = {}) => ({
   rideId: String(ride._id),
   room: getRideRoom(ride._id),
@@ -1600,6 +1756,13 @@ export const serializeRideRealtime = (ride, { audience = RIDE_AUDIENCE.USER } = 
   type: ride.serviceType || 'ride',
   serviceType: ride.serviceType || 'ride',
   tripMode: ride.tripMode || 'one_way',
+  legType: ride.legType || '',
+  parentRideId: ride.parentRideId ? String(ride.parentRideId) : null,
+  returnRideId: ride.returnRideId ? String(ride.returnRideId) : null,
+  returnMode: ride.returnMode || '',
+  returnScheduledAt: ride.returnScheduledAt || null,
+  returnFare: Number(ride.returnFare || 0),
+  returnStatus: ride.returnStatus || '',
   status: ride.status,
   liveStatus: ride.liveStatus,
   fare: ride.fare,
@@ -1843,6 +2006,16 @@ export const listRideHistoryForIdentity = async ({ role, entityId, limit = 50, p
       '_id',
       'deliveryId',
       'serviceType',
+      // Round-trip return-leg fields: the history serializer already emits these,
+      // so they must be selected or the rider app can never see a pending return.
+      'tripMode',
+      'legType',
+      'parentRideId',
+      'returnRideId',
+      'returnMode',
+      'returnScheduledAt',
+      'returnFare',
+      'returnStatus',
       'status',
       'liveStatus',
       'fare',
@@ -1913,6 +2086,13 @@ export const listRideHistoryForIdentity = async ({ role, entityId, limit = 50, p
     type: ride.serviceType || 'ride',
     serviceType: ride.serviceType || 'ride',
     tripMode: ride.tripMode || 'one_way',
+    legType: ride.legType || '',
+    parentRideId: ride.parentRideId ? String(ride.parentRideId) : null,
+    returnRideId: ride.returnRideId ? String(ride.returnRideId) : null,
+    returnMode: ride.returnMode || '',
+    returnScheduledAt: ride.returnScheduledAt || null,
+    returnFare: Number(ride.returnFare || 0),
+    returnStatus: ride.returnStatus || '',
     status: ride.status,
     liveStatus: ride.liveStatus,
     fare: ride.fare,
@@ -2046,12 +2226,14 @@ export const acceptRideAssignment = async ({ rideId, driverId, selfieUrl = '' })
       }
 
       assertDriverNotCancelBlocked(driver);
+      assertDriverNotSuspended(driver);
       await ensureDriverWalletCanAcceptRide(driver, { session });
 
       ride.driverId = driver._id;
       ride.status = RIDE_STATUS.ACCEPTED;
       ride.liveStatus = RIDE_LIVE_STATUS.ACCEPTED;
       ride.acceptedAt = new Date();
+      ride.isOpenPool = false;
       if (selfieUrl) {
         ride.acceptSelfie = {
           imageUrl: selfieUrl,
@@ -2539,6 +2721,15 @@ export const updateRideLifecycle = async ({
       Driver.findByIdAndUpdate(driverId, { isOnRide: false }),
     ]);
 
+    // Round-trip return leg finished: mark it on the parent onward ride so the
+    // app and admin reflect the completed return (mirrors the cancel sync, which
+    // only covered cancellation).
+    if (ride.legType === 'return' && ride.parentRideId) {
+      await Ride.updateOne({ _id: ride.parentRideId }, { $set: { returnStatus: 'completed' } }).catch((error) => {
+        console.error('Failed to sync parent returnStatus on return completion', String(ride._id), error?.message || error);
+      });
+    }
+
     try {
       walletUpdate = await settleCompletedRideWallet({ rideId: ride._id });
     } finally {
@@ -2570,6 +2761,22 @@ export const updateRideLifecycle = async ({
 
     await processCompletedRideReferralReward(ride);
     await processCompletedDriverReferralReward(ride);
+
+    // Round trip: the onward leg just completed. 'scheduled' return -> create + dispatch the
+    // linked return leg now (it dispatches at its scheduled time). 'on_demand' -> mark the ride
+    // awaiting the rider's "Pick me up". 'wait' stays a single ride. Best-effort: never 500 the
+    // driver's completion.
+    if (ride.tripMode === 'round_trip' && ride.legType === 'onward' && !ride.returnRideId) {
+      try {
+        if (ride.returnMode === 'scheduled') {
+          await createAndDispatchReturnLeg(ride);
+        } else if (ride.returnMode === 'on_demand') {
+          await Ride.updateOne({ _id: ride._id }, { $set: { returnStatus: 'awaiting_request' } });
+        }
+      } catch (error) {
+        console.error('Failed to set up round-trip return leg', String(ride._id), error?.message || error);
+      }
+    }
   }
 
   const populatedRide = await populateRideRealtime(ride._id);
@@ -2771,6 +2978,7 @@ export const submitRideBid = async ({ rideId, driverId, bidFare }) => {
   }
 
   assertDriverNotCancelBlocked(driver);
+  assertDriverNotSuspended(driver);
 
   const blockedDriverIds = await getDriverIdsBlockedByUpcomingScheduledRides([driverId]);
   if (blockedDriverIds.has(String(driverId))) {

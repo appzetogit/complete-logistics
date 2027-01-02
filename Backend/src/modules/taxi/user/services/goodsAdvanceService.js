@@ -75,13 +75,25 @@ export const getGoodsAdvanceConfig = async () => {
   const cancelKeepPercent = Number.isFinite(Number(rawKeep)) && String(rawKeep ?? '').trim() !== ''
     ? Math.min(100, Math.max(0, Number(rawKeep)))
     : DEFAULT_CANCEL_KEEP_PERCENT;
+  // Goods vehicle types the advance applies to. Empty = every goods vehicle.
+  const vehicleTypeIds = String(settings.goods_advance_vehicle_type_ids || '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
 
   return {
     percent,
     allowFull,
     cancelKeepPercent,
+    vehicleTypeIds,
     refundTo: REFUND_DESTINATIONS.includes(refundTo) ? refundTo : 'refund_wallet',
   };
+};
+
+// Advance applies only to the goods vehicles the admin selected. Empty list = no advance on any vehicle.
+export const isAdvanceEnabledForVehicle = (config, vehicleTypeId) => {
+  const enabled = config?.vehicleTypeIds || [];
+  return enabled.includes(String(vehicleTypeId || ''));
 };
 
 /**
@@ -103,12 +115,15 @@ export const splitAdvanceOnRiderCancel = ({ fare, advanceAmount, keepPercent }) 
  * Goods only. `waived` is true when the rider pays nothing for the ride
  * anyway (free ride / subscription cover).
  */
-export const resolveGoodsAdvanceForNewRide = async ({ serviceType, fare, waived = false, requestedPercent, deps = {} }) => {
+export const resolveGoodsAdvanceForNewRide = async ({ serviceType, fare, waived = false, requestedPercent, vehicleTypeId, deps = {} }) => {
   if (String(serviceType || '').toLowerCase() !== 'parcel' || waived) {
     return undefined;
   }
 
   const config = await (deps.getConfig || getGoodsAdvanceConfig)();
+  if (!isAdvanceEnabledForVehicle(config, vehicleTypeId)) {
+    return undefined;
+  }
   const chosenPercent = pickAdvancePercent(config, requestedPercent);
   const { percent, amount } = computeGoodsAdvance({ fare, percent: chosenPercent });
 
@@ -867,6 +882,8 @@ export const forfeitGoodsAdvance = async ({ rideId, creditDriver = false, deps =
       'goodsAdvance.forfeitedAt': settledAt,
       'goodsAdvance.keptAmount': keptAmount,
       'goodsAdvance.refundedAmount': refundAmount,
+      // ponytail: records intended destination; a rare driver-credit exception below logs + keeps on platform without correcting this.
+      'goodsAdvance.keptTo': creditDriver ? 'driver' : 'admin',
       ...(refundAmount > 0
         ? { 'goodsAdvance.refundedAt': settledAt, 'goodsAdvance.refundDestination': destination }
         : {}),

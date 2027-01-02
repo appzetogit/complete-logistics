@@ -64,6 +64,8 @@ import {
   verifySubscriptionRazorpayPaymentRequest,
   getSetPrices,
   getZones,
+  getMyEmployeeCode,
+  attachMyEmployeeCode,
 } from '../controllers/userController.js';
 import {
   searchPoolingRoutes,
@@ -132,6 +134,8 @@ userRouter.post('/logout', authenticate(['user']), asyncHandler(logoutUser));
 userRouter.get('/me', authenticate(['user']), asyncHandler(getCurrentUser));
 userRouter.get('/referrals/me', authenticate(['user']), asyncHandler(getMyReferral('user')));
 userRouter.get('/referrals/history', authenticate(['user']), asyncHandler(getMyReferralHistory('user')));
+userRouter.get('/me/employee-code', authenticate(['user']), asyncHandler(getMyEmployeeCode));
+userRouter.post('/me/employee-code', authenticate(['user']), asyncHandler(attachMyEmployeeCode));
 userRouter.patch('/me', authenticate(['user']), asyncHandler(updateCurrentUser));
 userRouter.get('/subscriptions/plans', authenticate(['user']), asyncHandler(getAvailableSubscriptionPlans));
 userRouter.get('/subscriptions/me', authenticate(['user']), asyncHandler(getMySubscriptions));

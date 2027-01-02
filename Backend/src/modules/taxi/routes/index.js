@@ -6,6 +6,7 @@ import { supportModuleRouter } from '../support/routes/index.js';
 import { userModuleRouter } from '../user/routes/index.js';
 import { commonRouter } from '../common/routes/commonRoutes.js';
 import { careerRouter } from '../career/routes/careerRoutes.js';
+import { contactModuleRouter } from '../contact/routes/index.js';
 import { referralRouter } from '../referral/routes/referralRoutes.js';
 import { cashfreePaymentRouter } from '../payments/routes/cashfreeRoutes.js';
 
@@ -18,5 +19,6 @@ taxiRouter.use(driverModuleRouter);
 taxiRouter.use(supportModuleRouter);
 taxiRouter.use(commonRouter);
 taxiRouter.use(careerRouter);
+taxiRouter.use(contactModuleRouter);
 taxiRouter.use(referralRouter);
 taxiRouter.use(cashfreePaymentRouter);

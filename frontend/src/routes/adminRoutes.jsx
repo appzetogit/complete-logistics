@@ -15,6 +15,7 @@ import {
   AdminBusServiceDetails,
   AdminBusServiceManager,
   AdminCareerApplications,
+  AdminContactMessages,
   AdminCMSBuilder,
   AdminCountryManagement,
   AdminCreatePackagePrice,
@@ -43,6 +44,7 @@ import {
   AdminDriverSubscriptions,
   AdminDriverWallet,
   AdminEarnings,
+  AdminCancellationEarnings,
   AdminEmployeeCreate,
   AdminEmployeeDetails,
   AdminEmployeeList,
@@ -73,6 +75,8 @@ import {
   AdminNegativeBalanceDrivers,
   AdminNotificationChannels,
   AdminOngoing,
+  AdminRoundTrip,
+  AdminRideDetails,
   AdminOnboardingScreens,
   AdminOwnerBookings,
   AdminOwnerCreate,
@@ -99,6 +103,7 @@ import {
   AdminPreferences,
   AdminPromoCodes,
   AdminReferralDashboard,
+  AdminReferralTransactions,
   AdminReferralTranslation,
   AdminRentalBookingRequests,
   AdminRentalCommissionManager,
@@ -120,6 +125,7 @@ import {
   AdminTipSettings,
   AdminSupportSettings,
   AdminTransportRideSettings,
+  AdminGoodsAdvanceSettings,
   AdminTrips,
   AdminUserBulkUpload,
   AdminUserCreate,
@@ -131,6 +137,7 @@ import {
   AdminUserSubscriptionCreate,
   AdminUserSubscriptions,
   AdminVehicleType,
+  AdminBidding,
   AdminWalletPayment,
   AdminPaymentRefunds,
   AdminWalletSettings,
@@ -200,10 +207,13 @@ const adminRoutes = (
       <Route index element={<Navigate to="/admin/dashboard" />} />
       <Route path="dashboard" element={<AdminDashboard />} />
       <Route path="earnings" element={<AdminEarnings />} />
+      <Route path="earnings/cancellations" element={<AdminCancellationEarnings />} />
       <Route path="chat" element={<AdminChat />} />
       <Route path="trips" element={<AdminTrips />} />
       <Route path="deliveries" element={<AdminDeliveries />} />
       <Route path="ongoing" element={<AdminOngoing />} />
+      <Route path="round-trip" element={<AdminRoundTrip />} />
+      <Route path="rides/:id" element={<AdminRideDetails />} />
       <Route path="bus-service" element={<AdminBusServiceManager />} />
       <Route path="bus-service/pending-drivers" element={<AdminPendingBusDrivers />} />
       <Route path="bus-service/create" element={<AdminBusServiceManager mode="create" />} />
@@ -261,6 +271,7 @@ const adminRoutes = (
       <Route path="employees/edit/:id" element={<AdminEmployeeCreate />} />
       <Route path="employees/:id" element={<AdminEmployeeDetails />} />
       <Route path="referrals/dashboard" element={<AdminReferralDashboard />} />
+      <Route path="referrals/transactions" element={<AdminReferralTransactions />} />
       <Route path="referrals/user-settings" element={<AdminUserReferralSettings />} />
       <Route path="referrals/driver-settings" element={<AdminDriverReferralSettings />} />
       <Route path="referrals/translation" element={<AdminReferralTranslation />} />
@@ -344,6 +355,7 @@ const adminRoutes = (
         <Route path="vehicle-type" element={<AdminVehicleType />} />
         <Route path="vehicle-type/create" element={<AdminVehicleType mode="create" />} />
         <Route path="vehicle-type/edit/:id" element={<AdminVehicleType mode="edit" />} />
+        <Route path="bidding" element={<AdminBidding />} />
         <Route path="rental-vehicles" element={<AdminRentalVehicleTypes />} />
         <Route path="rental-vehicles/create" element={<AdminRentalVehicleTypes mode="create" />} />
         <Route path="rental-vehicles/edit/:id" element={<AdminRentalVehicleTypes mode="edit" />} />
@@ -377,6 +389,7 @@ const adminRoutes = (
       <Route path="support/tickets" element={<AdminSupportTickets />} />
       <Route path="careers/jobs" element={<AdminJobPositions />} />
       <Route path="careers/applications" element={<AdminCareerApplications />} />
+      <Route path="contact/messages" element={<AdminContactMessages />} />
       <Route path="*" element={<AdminSectionPlaceholder />} />
 
       <Route path="reports/user" element={<AdminUserReport />} />
@@ -394,6 +407,7 @@ const adminRoutes = (
       <Route path="settings/business/general" element={<AdminGeneralSettings />} />
       <Route path="settings/business/customization" element={<AdminCustomizationSettings />} />
       <Route path="settings/business/transport-ride" element={<AdminTransportRideSettings />} />
+      <Route path="settings/business/goods-advance" element={<AdminGoodsAdvanceSettings />} />
       <Route path="settings/business/bid-ride" element={<AdminBidRideSettings />} />
 
       <Route path="settings/app/wallet" element={<AdminWalletSettings />} />

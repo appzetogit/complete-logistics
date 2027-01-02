@@ -30,7 +30,8 @@ const promoRedemptionSchema = new mongoose.Schema(
     service_location_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'TaxiServiceLocation',
-      required: true,
+      // Optional: All-Zones pricing rides carry no service location (single-country setup).
+      default: null,
       index: true,
     },
     transport_type: {

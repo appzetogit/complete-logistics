@@ -136,10 +136,10 @@ const extractResults = (payload) => {
   return [];
 };
 
-// "Taxi" covers both city taxi and outstation rides: it turns on (or off) both categories together.
+// Service categories drive the dispatch gate (taxi vs delivery). Backend clamps the selection to the
+// chosen vehicle type's capability, so a "both" vehicle keeps both while a taxi-only vehicle keeps taxi.
 const serviceCategoryChoices = [
-  { id: 'taxi', label: 'Taxi', values: ['taxi', 'outstation'] },
-  // { id: 'outstation', label: 'Outstation' }, // merged into Taxi
+  { id: 'taxi', label: 'Taxi', values: ['taxi'] },
   { id: 'delivery', label: 'Delivery' },
   // { id: 'pooling', label: 'Pooling' }, // hidden for now
 ];
@@ -153,7 +153,7 @@ const initialFormData = {
   password: '',
   password_confirmation: '',
   transport_type: 'taxi',
-  service_categories: ['taxi', 'outstation'],
+  service_categories: ['taxi'],
   vehicle_type_id: '',
   vehicle_make: '',
   vehicle_model: '',
@@ -373,12 +373,12 @@ const CreateDriver = () => {
       vehicle_type_id: '',
       service_categories:
         nextTransportType === 'both'
-          ? ['taxi', 'outstation']
+          ? ['taxi', 'delivery']
           : nextTransportType === 'delivery'
             ? ['delivery']
             : nextTransportType === 'pooling'
               ? ['pooling']
-              : ['taxi', 'outstation'], // Taxi = city taxi + outstation
+              : ['taxi'],
     }));
   };
 

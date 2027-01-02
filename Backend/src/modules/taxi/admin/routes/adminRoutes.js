@@ -59,6 +59,8 @@ import {
   deleteRentalPackageType,
   deleteLanguage,
   deleteOngoingRide,
+  getAdminRideById,
+  cancelAdminRide,
   deleteOwner,
   deleteOwnerBooking,
   deleteOwnerNeededDocument,
@@ -83,6 +85,7 @@ import {
   getAdminBusBookingCalendar,
   getAdminBusBookings,
   getAdminEarnings,
+  getCancellationEarnings,
   getSettlementSummary,
   getAirports,
   getPendingBusDriverSignups,
@@ -115,6 +118,7 @@ import {
   getFirebaseSettings,
   getGoodsTypes,
   getIntercityTrips,
+  getRoundTripRides,
   getRentalPackageTypes,
   getReferralTranslations,
   getGeneralSettingsCategory,
@@ -148,6 +152,7 @@ import {
   updateReferralSettings,
   getReferralDashboard,
   listReferredAccounts,
+  listReferralTransactions,
   getSetPriceById,
   getSetPrices,
   getServiceLocations,
@@ -202,6 +207,7 @@ import {
   updateDriverNeededDocument,
   updateDriverPassword,
   clearDriverCancelBlock,
+  setDriverSuspended,
   updateFirebaseSettings,
   updateOnboardingScreen,
   updateGoodsType,
@@ -351,6 +357,7 @@ adminRouter.get('/admin/drivers/:id', getDriver);
 adminRouter.patch('/admin/drivers/:id', updateDriver);
 adminRouter.patch('/admin/drivers/update-password/:id', updateDriverPassword);
 adminRouter.patch('/admin/drivers/:id/clear-cancel-block', clearDriverCancelBlock);
+adminRouter.patch('/admin/drivers/:id/suspend', setDriverSuspended);
 adminRouter.delete('/admin/drivers/:id', requireSuperAdmin, deleteDriver);
 adminRouter.post('/admin/wallet/users/:id/adjust', requireSuperAdmin, adjustUserWallet);
 adminRouter.get('/admin/wallet/users/:id/history', getUserWalletHistory);
@@ -496,10 +503,12 @@ adminRouter.get('/admin/referrals/settings/:type', getReferralSettings);
 adminRouter.patch('/admin/referrals/settings/:type', updateReferralSettings);
 adminRouter.get('/admin/referral/dashboard', getReferralDashboard);
 adminRouter.get('/admin/referral/referred-accounts', listReferredAccounts);
+adminRouter.get('/admin/referral/transactions', listReferralTransactions);
 
 adminRouter.get('/admin/dashboard/data', getDashboardData);
 
 adminRouter.get('/admin/dashboard/admin-earnings', getAdminEarnings);
+adminRouter.get('/admin/dashboard/cancellation-earnings', getCancellationEarnings);
 adminRouter.get('/admin/dashboard/settlement-summary', getSettlementSummary);
 adminRouter.get('/admin/dashboard/overall-earnings', getOverallEarnings);
 adminRouter.get('/admin/dashboard/today-earnings', getTodayEarnings);
@@ -507,6 +516,7 @@ adminRouter.get('/admin/dashboard/cancel-chart', getCancelChart);
 adminRouter.get('/admin/safety/alerts', authenticate(['admin']), listSafetyAlerts);
 adminRouter.patch('/admin/safety/alerts/:id/resolve', authenticate(['admin']), resolveSafetyAlert);
 adminRouter.get('/admin/ongoing-rides', getOngoingRides);
+adminRouter.get('/admin/round-trip-rides', getRoundTripRides);
 adminRouter.get('/admin/ride-requests', getRideRequests);
 // Rider payments refunded automatically (ride already paid...): failed / stuck ones need an admin.
 adminRouter.get('/admin/ride-payment-refunds', listRidePaymentRefunds);
@@ -515,6 +525,8 @@ adminRouter.patch('/admin/ride-payment-refunds/:rideId/:paymentId/resolve', reso
 adminRouter.delete('/admin/ongoing-rides/:id', deleteOngoingRide);
 adminRouter.get('/admin/deliveries', getDeliveries);
 adminRouter.get('/admin/trips', getIntercityTrips);
+adminRouter.get('/admin/rides/:id', getAdminRideById);
+adminRouter.post('/admin/rides/:id/cancel', cancelAdminRide);
 
 adminRouter.get('/admin/wallet/withdrawals', getWithdrawals);
 

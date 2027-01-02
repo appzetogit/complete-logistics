@@ -129,16 +129,32 @@ test('20% advance: 1000 -> 200 now, 800 on completion', () => {
 });
 
 test('only goods bookings get an advance, never waived ones', async () => {
-  const getConfig = async () => ({ percent: 20, refundTo: 'refund_wallet' });
+  const getConfig = async () => ({ percent: 20, refundTo: 'refund_wallet', vehicleTypeIds: ['v1'] });
   assert.deepEqual(
-    await resolveGoodsAdvanceForNewRide({ serviceType: 'parcel', fare: 500, deps: { getConfig } }),
+    await resolveGoodsAdvanceForNewRide({ serviceType: 'parcel', fare: 500, vehicleTypeId: 'v1', deps: { getConfig } }),
     { percent: 20, amount: 100, status: 'pending' },
   );
-  assert.equal(await resolveGoodsAdvanceForNewRide({ serviceType: 'ride', fare: 500, deps: { getConfig } }), undefined);
-  assert.equal(await resolveGoodsAdvanceForNewRide({ serviceType: 'parcel', fare: 500, waived: true, deps: { getConfig } }), undefined);
+  assert.equal(await resolveGoodsAdvanceForNewRide({ serviceType: 'ride', fare: 500, vehicleTypeId: 'v1', deps: { getConfig } }), undefined);
+  assert.equal(await resolveGoodsAdvanceForNewRide({ serviceType: 'parcel', fare: 500, vehicleTypeId: 'v1', waived: true, deps: { getConfig } }), undefined);
   assert.equal(
-    await resolveGoodsAdvanceForNewRide({ serviceType: 'parcel', fare: 500, deps: { getConfig: async () => ({ percent: 0 }) } }),
+    await resolveGoodsAdvanceForNewRide({ serviceType: 'parcel', fare: 500, vehicleTypeId: 'v1', deps: { getConfig: async () => ({ percent: 0, vehicleTypeIds: ['v1'] }) } }),
     undefined,
+  );
+});
+
+test('advance applies only to the admin-selected goods vehicles', async () => {
+  const getConfig = async () => ({ percent: 20, refundTo: 'refund_wallet', vehicleTypeIds: ['v1'] });
+  // Empty list = no advance on any vehicle.
+  assert.equal(
+    await resolveGoodsAdvanceForNewRide({ serviceType: 'parcel', fare: 500, vehicleTypeId: 'v1', deps: { getConfig: async () => ({ percent: 20, vehicleTypeIds: [] }) } }),
+    undefined,
+  );
+  // Vehicle not in the list = no advance.
+  assert.equal(await resolveGoodsAdvanceForNewRide({ serviceType: 'parcel', fare: 500, vehicleTypeId: 'v2', deps: { getConfig } }), undefined);
+  // Vehicle in the list = advance.
+  assert.deepEqual(
+    await resolveGoodsAdvanceForNewRide({ serviceType: 'parcel', fare: 500, vehicleTypeId: 'v1', deps: { getConfig } }),
+    { percent: 20, amount: 100, status: 'pending' },
   );
 });
 

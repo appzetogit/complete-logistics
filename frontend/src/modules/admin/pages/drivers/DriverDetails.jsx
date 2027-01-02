@@ -450,6 +450,7 @@ const DriverDetails = () => {
   const [error, setError] = useState('');
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [documentActionKey, setDocumentActionKey] = useState('');
+  const [suspendBusy, setSuspendBusy] = useState(false);
 
   const tabs = [
     'Driver Profile',
@@ -490,6 +491,27 @@ const DriverDetails = () => {
       setError('Unable to load driver profile');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  // Admin block/suspend: a suspended driver can't go online or accept rides.
+  const handleToggleSuspend = async () => {
+    const currentlySuspended = Boolean(profile?.is_suspended);
+    let reason = '';
+    if (!currentlySuspended) {
+      reason = window.prompt('Suspend (block) this driver? Enter a reason (optional):', '');
+      if (reason === null) return; // cancelled
+    } else if (!window.confirm('Unsuspend (unblock) this driver?')) {
+      return;
+    }
+    setSuspendBusy(true);
+    try {
+      await adminService.setDriverSuspended(id, { suspended: !currentlySuspended, reason });
+      await fetchProfile();
+    } catch (err) {
+      alert(err?.response?.data?.message || 'Failed to update driver suspension');
+    } finally {
+      setSuspendBusy(false);
     }
   };
 
@@ -748,6 +770,29 @@ const DriverDetails = () => {
             <span className={`h-1.5 w-1.5 rounded-full ${profile.isOnline ? 'bg-green-500' : 'bg-gray-400'}`} />
             {profile.isOnline ? 'Driver Online' : 'Driver Offline'}
           </span>
+
+          {profile.is_suspended ? (
+            <span
+              title={profile.suspend_reason || ''}
+              className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-rose-700"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+              Suspended
+            </span>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={handleToggleSuspend}
+            disabled={suspendBusy}
+            className={`ml-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition disabled:opacity-50 ${
+              profile.is_suspended
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-rose-600 text-white hover:bg-rose-700'
+            }`}
+          >
+            {suspendBusy ? 'Saving…' : profile.is_suspended ? 'Unsuspend Driver' : 'Suspend / Block Driver'}
+          </button>
 
           {onlineSelfieImage ? (
             <div className="flex items-center gap-3 rounded-2xl border border-indigo-100 bg-indigo-50/60 px-3 py-2">

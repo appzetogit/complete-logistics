@@ -12,6 +12,8 @@ import {
   createRazorpayRideCompletionOrder,
   cancelRide,
   getRideCancelPreview,
+  requestReturnLeg,
+  cancelReturnRequest,
   driverCancelRide,
   createRazorpayRideTipOrder,
   createRide,
@@ -51,6 +53,9 @@ rideRouter.get('/available-drivers/summary', authenticate(['user']), availableDr
 rideRouter.get('/active/me', authenticate(['user', 'driver']), asyncHandler(getMyActiveRide));
 rideRouter.get('/:rideId/cancel-preview', authenticate(['user']), asyncHandler(getRideCancelPreview));
 rideRouter.patch('/:rideId/cancel', authenticate(['user']), asyncHandler(cancelRide));
+// Round trip: book the on-demand return now ("Pick me up"), or cancel a not-yet-booked return.
+rideRouter.post('/:rideId/return/request', authenticate(['user']), asyncHandler(requestReturnLeg));
+rideRouter.patch('/:rideId/return/cancel', authenticate(['user']), asyncHandler(cancelReturnRequest));
 rideRouter.get('/:rideId/bids', authenticate(['user']), asyncHandler(getRideBids));
 rideRouter.patch('/:rideId/bids/ceiling', authenticate(['user']), asyncHandler(updateRideBidCeiling));
 rideRouter.post('/:rideId/bids/:bidId/accept', authenticate(['user']), asyncHandler(acceptRideBid));

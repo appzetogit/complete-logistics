@@ -103,11 +103,10 @@ export const validatePromoForContext = async ({
     return { eligible: false, reason: 'EXPIRED', message: 'Promo code has expired' };
   }
 
-  if (!serviceLocationId) {
-    return { eligible: false, reason: 'SERVICE_LOCATION_REQUIRED', message: 'service_location_id is required' };
-  }
-
-  if (promoServiceLocationIds.length > 0 && !promoServiceLocationIds.includes(serviceLocationId)) {
+  // A promo's service-location restriction is enforced only when the ride/context actually carries a
+  // service location. With All-Zones pricing a ride has none, so the promo applies instead of being
+  // blocked (single-country setup). If a location is known, the restriction still holds.
+  if (serviceLocationId && promoServiceLocationIds.length > 0 && !promoServiceLocationIds.includes(serviceLocationId)) {
     return {
       eligible: false,
       reason: 'SERVICE_LOCATION_MISMATCH',
@@ -199,15 +198,16 @@ export const applyPromoToRideInTransaction = async ({
   if (!normalizedCode) {
     throw new ApiError(400, 'Promo code is required');
   }
-  if (!service_location_id) {
-    throw new ApiError(400, 'service_location_id is required when applying promo');
-  }
   if (!userId) {
     throw new ApiError(400, 'User is required when applying promo');
   }
 
   const transportType = normalizeTransportType(transport_type);
-  const serviceLocationId = toObjectIdOrThrow(service_location_id, 'service location id');
+  // Optional: a ride with All-Zones pricing carries no service location. When absent, the promo's
+  // location restriction is simply skipped below instead of rejecting the ride.
+  const serviceLocationId = service_location_id
+    ? toObjectIdOrThrow(service_location_id, 'service location id')
+    : null;
   const userObjectId = toObjectIdOrThrow(userId, 'user id');
 
   const promo = await PromoCode.findOne({ code: normalizedCode }).session(session);
@@ -227,7 +227,7 @@ export const applyPromoToRideInTransaction = async ({
   }
 
   const promoServiceLocationIds = getPromoServiceLocationIds(promo);
-  if (promoServiceLocationIds.length > 0 && !promoServiceLocationIds.includes(String(serviceLocationId))) {
+  if (serviceLocationId && promoServiceLocationIds.length > 0 && !promoServiceLocationIds.includes(String(serviceLocationId))) {
     throw new ApiError(400, 'Promo code is not valid for this service location');
   }
 
@@ -358,7 +358,9 @@ export const listAvailablePromosForUser = async ({
   now = new Date(),
   limit = 50,
 }) => {
-  const serviceLocationId = toObjectIdOrThrow(service_location_id, 'service location id');
+  const serviceLocationId = service_location_id
+    ? toObjectIdOrThrow(service_location_id, 'service location id')
+    : null;
   const transportType = normalizeTransportType(transport_type);
   const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
 
@@ -367,20 +369,28 @@ export const listAvailablePromosForUser = async ({
     from_date: { $lte: now },
     to_date: { $gte: now },
     transport_type: { $in: ['all', transportType] },
-    $and: [
-      {
-        $or: [
-          { service_location_id: serviceLocationId },
-          { service_location_ids: serviceLocationId },
-        ],
-      },
-    ],
+    $and: [],
   };
+
+  // Only filter by location when one is known; otherwise list all active promos (All-Zones setup).
+  if (serviceLocationId) {
+    query.$and.push({
+      $or: [
+        { service_location_id: serviceLocationId },
+        { service_location_ids: serviceLocationId },
+      ],
+    });
+  }
 
   if (userId) {
     query.$and.push({ $or: [{ user_specific: { $ne: true } }, { user_id: String(userId) }] });
   } else {
     query.user_specific = { $ne: true };
+  }
+
+  // $and must be non-empty for Mongo; drop it if no location/user clause was added.
+  if (query.$and.length === 0) {
+    delete query.$and;
   }
 
   const promos = await PromoCode.find(query).sort({ createdAt: -1 }).limit(safeLimit).lean();

@@ -11,6 +11,8 @@ import {
   acceptRideBidAssignment,
   attachAcceptSelfie,
   createRideRecord,
+  requestReturnLeg as requestReturnLegService,
+  cancelReturnRequest as cancelReturnRequestService,
   ensureRideParticipantAccess,
   getAllowedRidePaymentMethodsForPricing,
   getActiveRideForIdentity,
@@ -261,7 +263,7 @@ const razorpayRequest = async ({ method, path, body, keyId, keySecret }) => {
 };
 
 export const createRide = async (req, res) => {
-  const { pickup, drop, pickupAddress, dropAddress, fare, estimatedDistanceMeters, estimatedDurationMinutes, vehicleTypeId, vehicleTypeIds, vehicleIconType, vehicleIconUrl, paymentMethod, serviceType, tripMode, intercity, promo_code, zone_id, service_location_id, transport_type, scheduledAt, bookingMode, userMaxBidFare, bidStepAmount } =
+  const { pickup, drop, pickupAddress, dropAddress, fare, estimatedDistanceMeters, estimatedDurationMinutes, vehicleTypeId, vehicleTypeIds, vehicleIconType, vehicleIconUrl, paymentMethod, serviceType, tripMode, returnMode, returnScheduledAt, returnFare, intercity, promo_code, zone_id, service_location_id, transport_type, scheduledAt, bookingMode, userMaxBidFare, bidStepAmount } =
     req.body;
 
   if (!pickup || !drop) {
@@ -289,6 +291,9 @@ export const createRide = async (req, res) => {
     paymentMethod,
     serviceType,
     tripMode,
+    returnMode,
+    returnScheduledAt,
+    returnFare: Number(returnFare || 0),
     intercity,
     promo_code,
     zone_id,
@@ -320,6 +325,24 @@ export const createRide = async (req, res) => {
       },
     },
   });
+};
+
+// Rider taps "Pick me up" on a completed on-demand round trip: book + dispatch the return leg now.
+export const requestReturnLeg = async (req, res) => {
+  const returnRide = await requestReturnLegService({ rideId: req.params.rideId, userId: req.auth.sub });
+  res.status(201).json({
+    success: true,
+    data: {
+      ride: rawRideForAudience(returnRide, RIDE_AUDIENCE.USER),
+      realtime: { room: getRideRoom(returnRide._id), rideId: String(returnRide._id) },
+    },
+  });
+};
+
+// Rider cancels a return that has not been booked yet (no return leg exists).
+export const cancelReturnRequest = async (req, res) => {
+  const result = await cancelReturnRequestService({ rideId: req.params.rideId, userId: req.auth.sub });
+  res.json({ success: true, data: result });
 };
 
 export const getRideById = async (req, res) => {
@@ -1171,8 +1194,8 @@ const parseAvailabilityQuery = (query) => {
 };
 
 // Drivers for one vehicle type; when the service location has none, any zone (as the booking flow does).
-const matchAvailableDrivers = async ({ origin, maxDistance, serviceLocationId, vehicleTypeId, limit }) => {
-  const options = { maxDistance, limit, vehicleTypeId };
+const matchAvailableDrivers = async ({ origin, maxDistance, serviceLocationId, vehicleTypeId, vehicleTypeIds, limit }) => {
+  const options = { maxDistance, limit, vehicleTypeId, vehicleTypeIds };
   let result = await matchDrivers(origin, { ...options, serviceLocationId });
   if (!result.drivers.length && serviceLocationId) {
     result = await matchDrivers(origin, { ...options, serviceLocationId: null });
@@ -1196,7 +1219,12 @@ export const listAvailableDriversSummary = async (req, res) => {
   const vehicleFilter = requested.length
     ? { _id: { $in: requested.slice(0, 30) } }
     : { status: 1, ...(transportType ? { transport_type: { $in: [transportType, 'both'] } } : {}) };
-  const vehicles = await Vehicle.find(vehicleFilter).select('_id').limit(30).lean();
+  const vehicles = await Vehicle.find(vehicleFilter).select('_id supported_other_vehicle_types').limit(30).lean();
+  // Mirror ride dispatch: drivers of a vehicle's active supported vehicle types also count for it.
+  const supportedIds = [...new Set(vehicles.flatMap((v) => (v.supported_other_vehicle_types || []).map(String)))];
+  const activeSupported = supportedIds.length
+    ? new Set((await Vehicle.find({ _id: { $in: supportedIds }, status: 1 }).select('_id').lean()).map((v) => String(v._id)))
+    : new Set();
 
   const perType = await Promise.all(vehicles.map(async (vehicle) => {
     const drivers = await matchAvailableDrivers({
@@ -1204,6 +1232,7 @@ export const listAvailableDriversSummary = async (req, res) => {
       maxDistance,
       serviceLocationId,
       vehicleTypeId: String(vehicle._id),
+      vehicleTypeIds: [String(vehicle._id), ...(vehicle.supported_other_vehicle_types || []).map(String).filter((id) => activeSupported.has(id))],
       limit: 20,
     });
     const markers = drivers.map((driver) => toPublicDriverMarker(driver, origin))
